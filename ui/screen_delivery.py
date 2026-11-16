@@ -95,7 +95,7 @@ class ScreenDelivery(ctk.CTkFrame):
     """
 
     def __init__(self, master, state: dict, on_next, on_back, on_admin,
-                 on_historico=None, on_balanco=None, on_despesas=None, on_kds=None, **kwargs):
+                 on_historico=None, on_balanco=None, on_despesas=None, on_kds=None, on_whatsapp=None, **kwargs):
         super().__init__(master, fg_color=COR_FUNDO, **kwargs)
         self._state        = state
         self._on_next      = on_next
@@ -104,6 +104,7 @@ class ScreenDelivery(ctk.CTkFrame):
         self._on_balanco   = on_balanco
         self._on_despesas  = on_despesas
         self._on_kds       = on_kds
+        self._on_whatsapp  = on_whatsapp
 
         self._taxa_var     = ctk.StringVar(value="0")
         self._bairro_sel   = ctk.StringVar()
@@ -148,7 +149,8 @@ class ScreenDelivery(ctk.CTkFrame):
             on_kds=self._on_kds,
             on_balanco=self._on_balanco,
             on_despesas=self._on_despesas,
-            on_historico=self._on_historico
+            on_historico=self._on_historico,
+            on_whatsapp=self._on_whatsapp
         ).pack(fill="x")
 
         # Layout com 2 colunas principais (Scrollable)

@@ -324,7 +324,7 @@ class TopBar(ctk.CTkFrame):
     """Barra superior com logo, título e botões de ação."""
 
     def __init__(self, master, titulo: str,
-                 on_admin=None, on_historico=None, on_balanco=None, on_despesas=None, on_logs=None, on_kds=None, on_login=None, on_sync=None, **kwargs):
+                 on_admin=None, on_historico=None, on_balanco=None, on_despesas=None, on_logs=None, on_kds=None, on_login=None, on_sync=None, on_whatsapp=None, **kwargs):
         super().__init__(master, height=48, corner_radius=0,
                          fg_color=COR_CINZA_BARRA, **kwargs)
         self.pack_propagate(False)
@@ -385,12 +385,24 @@ class TopBar(ctk.CTkFrame):
             btn_kds = ctk.CTkButton(
                 self, text="👨‍🍳 KDS", width=72, height=32,
                 font=ctk.CTkFont(size=12, weight="bold"),
-                fg_color="#D97706",
-                hover_color="#B45309",
+                fg_color="#1D4ED8",
+                hover_color="#1E40AF",
                 command=on_kds
             )
             btn_kds.pack(side="right", padx=4)
-            habilitar_feedback_clique(btn_kds, cor_flash="#F59E0B", debounce_ms=250)
+            habilitar_feedback_clique(btn_kds, cor_flash="#3B82F6", debounce_ms=250)
+
+        # Botão WhatsApp integrado (v1.2.0)
+        if on_whatsapp:
+            btn_wpp = ctk.CTkButton(
+                self, text="💬 Zap", width=68, height=32,
+                font=ctk.CTkFont(size=12, weight="bold"),
+                fg_color="#16A34A",
+                hover_color="#15803D",
+                command=on_whatsapp
+            )
+            btn_wpp.pack(side="right", padx=4)
+            habilitar_feedback_clique(btn_wpp, cor_flash="#22C55E", debounce_ms=400)
 
         if on_balanco:
             btn_bal = ctk.CTkButton(

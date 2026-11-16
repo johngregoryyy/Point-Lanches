@@ -104,7 +104,8 @@ class App(ctk.CTk):
             on_balanco=self._abrir_balanco,
             on_despesas=self._abrir_despesas,
             on_login=self._abrir_login,
-            on_sync=self._recarregar_dados_sistema
+            on_sync=self._recarregar_dados_sistema,
+            on_whatsapp=self._abrir_whatsapp
         )
         self._telas["delivery"] = ScreenDelivery(
             container, state=self._state,
@@ -114,7 +115,8 @@ class App(ctk.CTk):
             on_kds=self._abrir_kds,
             on_historico=self._abrir_historico,
             on_balanco=self._abrir_balanco,
-            on_despesas=self._abrir_despesas
+            on_despesas=self._abrir_despesas,
+            on_whatsapp=self._abrir_whatsapp
         )
         self._telas["payment"] = ScreenPayment(
             container, state=self._state,
@@ -124,7 +126,8 @@ class App(ctk.CTk):
             on_historico=self._abrir_historico,
             on_balanco=self._abrir_balanco,
             on_despesas=self._abrir_despesas,
-            on_novo_pedido=self._novo_pedido
+            on_novo_pedido=self._novo_pedido,
+            on_whatsapp=self._abrir_whatsapp
         )
 
         # Empilhar todas no mesmo grid (apenas uma visível por vez)
@@ -191,6 +194,13 @@ class App(ctk.CTk):
         """Abre a tela de KDS (Kitchen Display System) para visualização de pedidos da cozinha."""
         kds_win = ScreenKDS(self)
         kds_win.focus()
+
+    def _abrir_whatsapp(self):
+        """Abre o painel WhatsApp Web integrado (v1.2.0)."""
+        from ui.screen_whatsapp import ScreenWhatsApp
+        if not hasattr(self, "_whatsapp"):
+            self._whatsapp = ScreenWhatsApp(self)
+        self._whatsapp.abrir()
 
     def _recarregar_dados_sistema(self):
         """Atualiza cardápio, produtos e taxas das telas quando configurações são importadas."""

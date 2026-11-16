@@ -30,7 +30,7 @@ class ScreenPayment(ctk.CTkFrame):
 
     def __init__(self, master, state: dict,
                  on_back, on_admin, on_novo_pedido,
-                 on_historico=None, on_balanco=None, on_despesas=None, on_kds=None, **kwargs):
+                 on_historico=None, on_balanco=None, on_despesas=None, on_kds=None, on_whatsapp=None, **kwargs):
         super().__init__(master, fg_color=COR_FUNDO, **kwargs)
         self._state          = state
         self._on_back        = on_back
@@ -39,6 +39,7 @@ class ScreenPayment(ctk.CTkFrame):
         self._on_balanco     = on_balanco
         self._on_despesas    = on_despesas
         self._on_kds         = on_kds
+        self._on_whatsapp    = on_whatsapp
         self._forma_sel      = ctk.StringVar(value="")
         self._troco_para     = ctk.StringVar(value="")
         self._pix_status_var = ctk.StringVar(value="")  # "", "Pago", "Não Pago"
@@ -57,7 +58,8 @@ class ScreenPayment(ctk.CTkFrame):
             on_kds=self._on_kds,
             on_balanco=self._on_balanco,
             on_despesas=self._on_despesas,
-            on_historico=self._on_historico
+            on_historico=self._on_historico,
+            on_whatsapp=self._on_whatsapp
         ).pack(fill="x")
 
         body = ctk.CTkFrame(self, fg_color="transparent")

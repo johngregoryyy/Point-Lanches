@@ -509,3 +509,29 @@ Sempre que fizer alterações no código Python:
     - Modal de confirmação crítica com alerta de recálculo de balanço.
     - Exclusão instantânea do lote sem travar a interface.
   - Marcador visual `📊 [Planilha]` na descrição das despesas originadas de importação.
+
+
+### 9.12. WhatsApp Web Integrado ao App (v1.2.0)
+- **Módulo `ui/screen_whatsapp.py` (`ScreenWhatsApp`):**
+  - Embute o WhatsApp Web (`https://web.whatsapp.com`) em uma janela nativa do Windows via **pywebview** (engine Microsoft Edge WebView2).
+  - O operador escaneia o QR Code uma única vez; a sessão é persistida automaticamente pelo WebView2 (cookies mantidos entre reinicializações).
+  - Abertura em thread separada (`daemon=True`) para jamais bloquear o mainloop CustomTkinter.
+  - Flag global com lock (`threading.Lock`) garante que apenas 1 janela WebView esteja ativa por vez.
+  - Detecta ausência do WebView2 no sistema via `winreg` e oferece diálogo de confirmação antes de tentar abrir.
+  - Fallback gracioso se `pywebview` não estiver instalado: exibe modal de instrução de instalação.
+  - **Funcionalidades nativas disponíveis:** Enviar e receber mensagens, fotos, vídeos e áudios — idêntico ao WhatsApp Web oficial.
+- **Botão `💬 Zap` na TopBar:**
+  - Adicionado parâmetro `on_whatsapp` na classe `TopBar` (`ui/components/widgets.py`).
+  - Botão verde (`#16A34A`) de 68×32px posicionado ao lado do botão KDS em todas as TopBars operacionais.
+  - Integrado em: `ScreenCart`, `ScreenDelivery`, `ScreenPayment` via `main.py._abrir_whatsapp()`.
+- **Requisito de Sistema:**
+  - `pywebview >= 5.0.0` adicionado em `requirements.txt`.
+  - Windows 11: WebView2 já incluso no SO. Windows 10: pode requerer instalação manual gratuita em `microsoft.com/edge/webview2`.
+  - PyInstaller: adicionar `--hidden-import webview --collect-all webview` ao `PointLanches.spec`.
+- **Correção Adicional:** Botão KDS na TopBar corrigido de laranja (`#D97706`) para azul (`#1D4ED8`) em conformidade com a Regra Zero Laranja do CLAUDE.md.
+
+### 9.13. Confirmação de Item via Tecla Enter no Modal (v1.2.0)
+- **Localização:** `ui/screen_cart.py`, método `_abrir_modal_item`.
+- **Comportamento Anterior:** A tecla Enter no modal de personalização de item (quantidades, adicionais, observações) não fazia nada — o operador precisava obrigatoriamente clicar com o mouse no botão `[✔ Adicionar ao Carrinho]`.
+- **Novo Comportamento:** `modal.bind("<Return>", lambda e: confirmar())` vincula a tecla Enter ao modal inteiro, executando a função `confirmar()` que adiciona o item ao carrinho e fecha o modal.
+- **Escopo:** A binding é aplicada ao `CTkToplevel` do modal, portanto funciona independentemente de qual widget está em foco (Entry de observação, chips de adicionais, etc.).

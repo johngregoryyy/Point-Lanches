@@ -17,7 +17,7 @@ class ScreenCart(ctk.CTkFrame):
     """Tela 1 – Cardápio por categorias + Carrinho lateral."""
 
     def __init__(self, master, state: dict, on_next, on_admin,
-                 on_historico=None, on_balanco=None, on_despesas=None, on_logs=None, on_kds=None, on_login=None, on_sync=None, **kwargs):
+                 on_historico=None, on_balanco=None, on_despesas=None, on_logs=None, on_kds=None, on_login=None, on_sync=None, on_whatsapp=None, **kwargs):
         super().__init__(master, fg_color=COR_FUNDO, **kwargs)
         self._state        = state
         self._on_next      = on_next
@@ -28,6 +28,7 @@ class ScreenCart(ctk.CTkFrame):
         self._on_kds       = on_kds
         self._on_login     = on_login
         self._on_sync      = on_sync
+        self._on_whatsapp  = on_whatsapp
         self._cat_atual    = None     # None = Todos
 
         self._build_ui(on_admin)
@@ -57,7 +58,8 @@ class ScreenCart(ctk.CTkFrame):
             on_despesas=self._on_despesas,
             on_historico=self._on_historico,
             on_login=self._on_login,
-            on_sync=self._ao_sincronizar
+            on_sync=self._ao_sincronizar,
+            on_whatsapp=self._on_whatsapp
         )
         self._topbar.pack(fill="x")
 
@@ -505,6 +507,10 @@ class ScreenCart(ctk.CTkFrame):
 
         # Inicializar cálculo de preço no botão
         _recalcular_preco_total()
+
+        # ── Bind Enter → confirmar em todo o modal (v1.2.0) ──────────────────
+        # Permite que o operador pressione Enter para confirmar sem usar o mouse
+        modal.bind("<Return>", lambda e: confirmar())
 
     # ── Carrinho ──────────────────────────────────────────────────────────────
 
