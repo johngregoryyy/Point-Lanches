@@ -1,5 +1,12 @@
 import os
 import sys
+
+# Ponto de entrada imediato para subprocessos (ex.: worker do WhatsApp Web v1.2.0)
+if "--webview-worker" in sys.argv:
+    from ui._webview_worker import main as _worker_main
+    _worker_main()
+    sys.exit(0)
+
 import customtkinter as ctk
 
 from config import (

@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![Versão](https://img.shields.io/badge/Vers%C3%A3o-1.1.9-00C853?style=for-the-badge&logo=git)
+![Versão](https://img.shields.io/badge/Vers%C3%A3o-1.2.0-00C853?style=for-the-badge&logo=git)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![CustomTkinter](https://img.shields.io/badge/Interface-CustomTkinter-1f538d?style=for-the-badge)
 ![Supabase](https://img.shields.io/badge/Cloud-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)
@@ -35,10 +35,16 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 ### 🍔 1. Cardápio Dinâmico e Regras Inteligentes
 - **Navegação por Categorias:** Filtros ágeis (Xis, Lanches, Bebidas, Porções, Extras) com contadores em tempo real.
 - **Diferenciação Comida vs. Bebida:** Chave seletora por categoria que identifica automaticamente produtos do tipo bebida, suprimindo adicionais e observações rápidas para acelerar o lançamento.
-- **Personalização de Itens:** Pop-up com seleção de adicionais múltiplos (+ Bacon, + Queijo, etc.) e observações rápidas dinâmicas (*"Sem Cebola"*, *"Molho à Parte"*, *"Bem Passado"*), com edição cadastral direto no painel administrativo.
+- **Personalização Ágil & Tecla Enter:** Pop-up com seleção de adicionais múltiplos (+ Bacon, + Queijo, etc.) e observações rápidas dinâmicas. **Novo na v1.2.0:** Pressione `Enter` para confirmar imediatamente o item e enviá-lo ao carrinho sem necessidade do mouse.
 - **Carrinho Lateral Fixo:** Visualização contínua dos itens adicionados, edição de quantidade, remoção rápida e cálculo dinâmico de subtotal.
 
-### 👨‍🍳 2. KDS (Kitchen Display System - Painel da Cozinha & Chapeiro)
+### 💬 2. WhatsApp Web Integrado Nativo (v1.2.0)
+- **Acesso em 1 Clique em Todo o App:** Botão `💬 Zap` verde disponível na barra superior (`TopBar`) de todas as telas operacionais (Cardápio, Entrega, Pagamento).
+- **Envio e Recepção Completa de Mídia:** Funciona diretamente dentro de uma janela nativa Windows via Microsoft Edge WebView2, suportando envio/recebimento de mensagens de texto, áudios, fotos e vídeos exatamente como o app nativo do WhatsApp.
+- **Sessão Persistente:** O operador escaneia o QR Code apenas na primeira utilização; as sessões e cookies são mantidos automaticamente.
+- **Arquitetura Isolada:** Executado em subprocesso dedicado com inicialização instantânea (`--webview-worker`), garantindo zero impacto ou travamento na velocidade da frente de caixa.
+
+### 👨‍🍳 3. KDS (Kitchen Display System - Painel da Cozinha & Chapeiro)
 - **Fila em Tempo Real Sem Poluição Visual:** A aba `"🔥 Em Produção"` exibe estritamente os pedidos ativos na chapa. Ao concluir, o pedido sai imediatamente da tela de produção.
 - **Aba de Recuperação `"📋 Concluídos / Reabrir"`:** Lista dos pedidos finalizados recentemente com botão `[↩️ Reabrir p/ Chapa]` para retornar a comanda à produção em 1 clique caso encerrada acidentalmente.
 - **Notificação Automática no WhatsApp:** Ao concluir a comanda, o sistema gera automaticamente uma mensagem amigável e personalizada com os dados do pedido (cliente, lanches, endereço de tele, troco e total), copia direto para a Área de Transferência (Clipboard do Windows) e exibe banner com visualização rápida para colar no WhatsApp (`Ctrl+V`).

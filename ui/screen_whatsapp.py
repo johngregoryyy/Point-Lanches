@@ -62,14 +62,20 @@ def _verificar_webview2_instalado() -> bool:
         return True  # Assume instalado se não conseguir verificar
 
 
-def _caminho_worker() -> str:
-    """Retorna o caminho absoluto do script worker de WebView."""
-    # Em desenvolvimento: ui/_webview_worker.py relativo ao projeto
-    # Em produção (PyInstaller frozen): sys._MEIPASS/_webview_worker.py
+def _obter_comando_worker() -> list[str]:
+    """
+    Retorna a lista de argumentos para iniciar o worker do WhatsApp Web.
+    - Em ambiente congelado (PyInstaller): executa o próprio PointLanches.exe com flag --webview-worker
+    - Em desenvolvimento: executa o script worker diretamente com python.exe
+    """
     if getattr(sys, "frozen", False):
-        return os.path.join(sys._MEIPASS, "_webview_worker.py")  # type: ignore
-    # Desenvolvimento: mesmo diretório deste arquivo
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "_webview_worker.py")
+        return [sys.executable, "--webview-worker"]
+
+    worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_webview_worker.py")
+    if os.path.exists(worker):
+        return [sys.executable, worker]
+    main_py = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")
+    return [sys.executable, main_py, "--webview-worker"]
 
 
 class ScreenWhatsApp:
@@ -117,22 +123,17 @@ class ScreenWhatsApp:
         """Lança o worker do WebView como subprocesso separado."""
         global _proc_wpp
 
-        worker = _caminho_worker()
-        if not os.path.exists(worker):
-            self._master.after(0, lambda: self._mostrar_erro_generico(
-                f"Worker não encontrado: {worker}\nReinicie o aplicativo."
-            ))
-            return
+        cmd = _obter_comando_worker()
 
         try:
             with _proc_lock:
-                # Lança sem console visível
+                # Lança sem console visível no Windows
                 si = subprocess.STARTUPINFO()
                 si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                 si.wShowWindow = subprocess.SW_HIDE
 
                 _proc_wpp = subprocess.Popen(
-                    [sys.executable, worker],
+                    cmd,
                     startupinfo=si,
                     creationflags=subprocess.CREATE_NO_WINDOW,
                 )

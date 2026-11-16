@@ -8,9 +8,13 @@ import os
 
 block_cipher = None
 
-# 1. Coleta automática de todos os dados e submódulos do CustomTkinter
-# (inclui arquivos JSON de temas, fontes OTF/TTF e assets gráficos)
+# 1. Coleta automática de todos os dados e submódulos do CustomTkinter e pywebview
+# (inclui arquivos JSON de temas, fontes OTF/TTF, assets gráficos e templates webview)
 datas = collect_data_files('customtkinter')
+try:
+    datas += collect_data_files('webview')
+except Exception:
+    pass
 # Incluir pasta assets com o ícone oficial da aplicação
 datas += [('assets', 'assets')]
 
@@ -40,7 +44,15 @@ hiddenimports = [
     'version',
     'services',
     'services.updater',
+    'openpyxl',
+    'webview',
+    'bottle',
+    'clr_loader',
 ]
+try:
+    hiddenimports += [m for m in collect_submodules('webview') if not m.startswith('webview.platforms.android')]
+except Exception:
+    pass
 
 a = Analysis(
     ['main.py'],
