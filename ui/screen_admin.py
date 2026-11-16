@@ -236,6 +236,18 @@ class ScreenAdmin(ctk.CTkToplevel):
         except Exception:
             pass
 
+        btn_despesas = ctk.CTkButton(
+            header_top,
+            text="💸  Lançar Despesas / NFs",
+            width=180, height=30,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color="#7F1D1D", hover_color="#991B1B",
+            corner_radius=6,
+            command=self._abrir_tela_despesas
+        )
+        btn_despesas.pack(side="right", padx=4)
+        habilitar_feedback_clique(btn_despesas, cor_flash="#DC2626")
+
         btn_exportar = ctk.CTkButton(
             header_top,
             text="💾  Exportar Backup",
@@ -285,6 +297,12 @@ class ScreenAdmin(ctk.CTkToplevel):
             self._abas_carregadas.clear()
 
         self._ao_trocar_aba()
+
+    def _abrir_tela_despesas(self):
+        """Abre a janela de lançamento de despesas operacionais."""
+        from ui.screen_despesas import ScreenDespesas
+        win_desp = ScreenDespesas(self)
+        win_desp.focus()
 
         if hasattr(self, "_on_ready") and callable(self._on_ready):
             try:

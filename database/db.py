@@ -189,6 +189,7 @@ SCHEMA_TABELAS_PADRAO = {
             valor_pago      REAL DEFAULT 0,
             troco           REAL DEFAULT 0,
             status          TEXT DEFAULT 'fechado',
+            status_preparo  TEXT DEFAULT 'pendente',
             criado_em       TEXT DEFAULT (datetime('now','localtime')),
             supabase_id     INTEGER DEFAULT NULL
         )
@@ -269,6 +270,21 @@ SCHEMA_TABELAS_PADRAO = {
             versao_app  TEXT DEFAULT '1.1.6',
             supabase_id INTEGER DEFAULT NULL
         )
+    """,
+    "despesas": """
+        CREATE TABLE IF NOT EXISTS despesas (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            tipo_categoria      TEXT NOT NULL,
+            descricao           TEXT NOT NULL,
+            numero_nf           TEXT DEFAULT '',
+            valor               REAL NOT NULL,
+            data_pagamento      TEXT NOT NULL,
+            observacoes         TEXT DEFAULT '',
+            importacao_lote_id  TEXT DEFAULT NULL,
+            nome_arquivo_origem TEXT DEFAULT NULL,
+            supabase_id         TEXT DEFAULT NULL,
+            criado_em           DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
     """
 }
 
@@ -292,6 +308,7 @@ COLUNAS_TABELAS_PADRAO = {
         "valor_pago": "REAL DEFAULT 0",
         "troco": "REAL DEFAULT 0",
         "status": "TEXT DEFAULT 'fechado'",
+        "status_preparo": "TEXT DEFAULT 'pendente'",
         "criado_em": "TEXT DEFAULT (datetime('now','localtime'))",
         "supabase_id": "INTEGER DEFAULT NULL",
     },
@@ -324,6 +341,18 @@ COLUNAS_TABELAS_PADRAO = {
         "detalhes": "TEXT DEFAULT ''",
         "versao_app": "TEXT DEFAULT '1.1.6'",
         "supabase_id": "INTEGER DEFAULT NULL",
+    },
+    "despesas": {
+        "tipo_categoria": "TEXT NOT NULL DEFAULT 'outros'",
+        "descricao": "TEXT NOT NULL DEFAULT ''",
+        "numero_nf": "TEXT DEFAULT ''",
+        "valor": "REAL NOT NULL DEFAULT 0.0",
+        "data_pagamento": "TEXT NOT NULL DEFAULT ''",
+        "observacoes": "TEXT DEFAULT ''",
+        "importacao_lote_id": "TEXT DEFAULT NULL",
+        "nome_arquivo_origem": "TEXT DEFAULT NULL",
+        "supabase_id": "TEXT DEFAULT NULL",
+        "criado_em": "DATETIME DEFAULT CURRENT_TIMESTAMP"
     }
 }
 
@@ -407,7 +436,10 @@ def executar_migracoes_retrocompativeis(db_path: str = None) -> int:
                 "CREATE INDEX IF NOT EXISTS idx_taxas_ordem ON taxas_entrega(ordem, ativo);",
                 "CREATE INDEX IF NOT EXISTS idx_obs_ativo ON observacoes_padrao(ativo);",
                 "CREATE INDEX IF NOT EXISTS idx_pedidos_supabase_id ON pedidos(supabase_id);",
-                "CREATE INDEX IF NOT EXISTS idx_logs_erro_data ON logs_erro(data_hora);"
+                "CREATE INDEX IF NOT EXISTS idx_pedidos_status_preparo ON pedidos(status_preparo);",
+                "CREATE INDEX IF NOT EXISTS idx_logs_erro_data ON logs_erro(data_hora);",
+                "CREATE INDEX IF NOT EXISTS idx_despesas_data ON despesas(data_pagamento);",
+                "CREATE INDEX IF NOT EXISTS idx_despesas_lote ON despesas(importacao_lote_id);"
             ]
             for idx_sql in indices:
                 conn.execute(idx_sql)
@@ -902,8 +934,8 @@ def salvar_pedido(pedido: dict, itens: list) -> int:
             INSERT INTO pedidos
               (numero, cliente_nome, cliente_fone, endereco_rua, endereco_num,
                endereco_comp, endereco_bairro, endereco_ref,
-               subtotal, taxa_entrega, total, forma_pgto, valor_pago, troco, status)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'fechado')
+               subtotal, taxa_entrega, total, forma_pgto, valor_pago, troco, status, status_preparo)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'fechado','pendente')
         """, (
             numero,
             pedido.get("cliente_nome", ""),
@@ -993,6 +1025,381 @@ def excluir_pedido(pedido_id: int) -> bool:
     return True
 
 
+# ── KDS (Kitchen Display System) - Controle de Cozinha ────────────────────────
+
+def listar_pedidos_kds(incluir_finalizados: bool = False, limit: int = 50):
+    """
+    Retorna os pedidos para o painel KDS da cozinha.
+    Por padrão retorna apenas pendente e preparando.
+    Inclui os itens agregados para montagem instantânea dos cards.
+    """
+    with get_connection() as conn:
+        q = """
+            SELECT p.*,
+                   GROUP_CONCAT(
+                       ip.quantidade || 'x ' || ip.nome ||
+                       CASE WHEN ip.observacao != '' THEN ' (' || ip.observacao || ')' ELSE '' END,
+                       ' || '
+                   ) as itens_resumo
+            FROM pedidos p
+            LEFT JOIN itens_pedido ip ON ip.pedido_id = p.id
+        """
+        if not incluir_finalizados:
+            q += " WHERE COALESCE(p.status_preparo, 'pendente') IN ('pendente', 'preparando') "
+        else:
+            q += " WHERE (COALESCE(p.status_preparo, 'pendente') IN ('pendente', 'preparando', 'pronto') OR p.criado_em >= date('now', '-7 days')) "
+
+        q += """
+            GROUP BY p.id
+            ORDER BY
+                CASE COALESCE(p.status_preparo, 'pendente')
+                    WHEN 'pendente' THEN 1
+                    WHEN 'preparando' THEN 2
+                    WHEN 'pronto' THEN 3
+                    ELSE 4
+                END ASC,
+                COALESCE(datetime(p.criado_em), p.criado_em) ASC
+            LIMIT ?
+        """
+        rows = conn.execute(q, (limit,)).fetchall()
+        pedidos = []
+        for r in rows:
+            p = dict(r)
+            # Puxar itens detalhados com categoria para destaque visual
+            itens_rows = conn.execute("""
+                SELECT ip.*, COALESCE(c.eh_bebida, 0) as eh_bebida
+                FROM itens_pedido ip
+                LEFT JOIN produtos pr ON pr.id = ip.produto_id
+                LEFT JOIN categorias c ON c.id = pr.categoria_id
+                WHERE ip.pedido_id = ?
+            """, (p["id"],)).fetchall()
+            p["itens"] = [dict(it) for it in itens_rows]
+            pedidos.append(p)
+        return pedidos
+
+
+def atualizar_status_preparo_pedido(pedido_id: int, novo_status: str) -> bool:
+    """
+    Atualiza o status de preparo do pedido:
+      'pendente'   -> Na fila da cozinha
+      'preparando' -> Chapeiro/Cozinha começou a montar
+      'pronto'     -> Finalizado na cozinha, pronto para entrega/balcão
+      'entregue'   -> Despachado/Entregue ao motoboy ou cliente
+    """
+    status_validos = ("pendente", "preparando", "pronto", "entregue")
+    if novo_status not in status_validos:
+        novo_status = "pendente"
+
+    supabase_id = None
+    with get_connection() as conn:
+        row = conn.execute("SELECT supabase_id FROM pedidos WHERE id=?", (pedido_id,)).fetchone()
+        if row and "supabase_id" in row.keys():
+            supabase_id = row["supabase_id"]
+        conn.execute("UPDATE pedidos SET status_preparo=? WHERE id=?", (novo_status, pedido_id))
+        conn.commit()
+
+    if supabase_id:
+        try:
+            from services.supabase_sync import sincronizar_item_supabase_async
+            sincronizar_item_supabase_async(
+                "pedidos",
+                {"status_preparo": novo_status},
+                metodo="PATCH",
+                query_params=f"id=eq.{supabase_id}"
+            )
+        except Exception:
+            pass
+    return True
+
+
+def limpar_fila_kds() -> int:
+    """
+    Marca todos os pedidos atualmente em fila ('pendente' ou 'preparando')
+    como 'entregue' para limpar a tela da cozinha.
+    """
+    with get_connection() as conn:
+        cur = conn.execute("UPDATE pedidos SET status_preparo = 'entregue' WHERE COALESCE(status_preparo, 'pendente') IN ('pendente', 'preparando')")
+        conn.commit()
+        return cur.rowcount
+
+
+def listar_pedidos_kds_finalizados(limit: int = 50) -> list[dict]:
+    """
+    Retorna os pedidos recentemente finalizados ('pronto', 'entregue') para
+    a aba de consulta rápida e recuperação/reabertura em caso de encerramento acidental.
+    """
+    with get_connection() as conn:
+        q = """
+            SELECT p.*,
+                   GROUP_CONCAT(
+                       ip.quantidade || 'x ' || ip.nome ||
+                       CASE WHEN ip.observacao != '' THEN ' (' || ip.observacao || ')' ELSE '' END,
+                       ' || '
+                   ) as itens_resumo
+            FROM pedidos p
+            LEFT JOIN itens_pedido ip ON ip.pedido_id = p.id
+            WHERE p.status_preparo IN ('pronto', 'entregue')
+            GROUP BY p.id
+            ORDER BY COALESCE(datetime(p.criado_em), p.criado_em) DESC, p.id DESC
+            LIMIT ?
+        """
+        rows = conn.execute(q, (limit,)).fetchall()
+        pedidos = []
+        for r in rows:
+            p = dict(r)
+            itens_rows = conn.execute("""
+                SELECT ip.*, COALESCE(c.eh_bebida, 0) as eh_bebida
+                FROM itens_pedido ip
+                LEFT JOIN produtos pr ON pr.id = ip.produto_id
+                LEFT JOIN categorias c ON c.id = pr.categoria_id
+                WHERE ip.pedido_id = ?
+            """, (p["id"],)).fetchall()
+            p["itens"] = [dict(it) for it in itens_rows]
+            pedidos.append(p)
+        return pedidos
+
+
+# ── Gestão de Despesas e Custos Operacionais ─────────────────────────────
+
+def salvar_despesa(tipo_categoria: str, descricao: str, valor: float,
+                   data_pagamento: str, numero_nf: str = "", observacoes: str = "") -> int:
+    """
+    Insere uma nova despesa ou custo operacional no SQLite.
+    Sincroniza assincronamente com o Supabase caso configurado.
+    """
+    data_limpa = (data_pagamento or "").strip()[:10]
+    with get_connection() as conn:
+        cur = conn.execute("""
+            INSERT INTO despesas
+              (tipo_categoria, descricao, numero_nf, valor, data_pagamento, observacoes)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            str(tipo_categoria or 'outros').strip().lower(),
+            str(descricao or '').strip(),
+            str(numero_nf or '').strip(),
+            float(valor or 0.0),
+            data_limpa,
+            str(observacoes or '').strip()
+        ))
+        despesa_id = cur.lastrowid
+        conn.commit()
+
+    try:
+        from services.supabase_sync import sincronizar_item_supabase_async
+        payload = {
+            "tipo_categoria": tipo_categoria,
+            "descricao": descricao,
+            "numero_nf": numero_nf,
+            "valor": float(valor or 0.0),
+            "data_pagamento": data_limpa,
+            "observacoes": observacoes
+        }
+        sincronizar_item_supabase_async("despesas", payload, metodo="POST")
+    except Exception:
+        pass
+
+    return despesa_id
+
+
+def excluir_despesa(despesa_id: int) -> bool:
+    """Remove uma despesa do banco local e dispara exclusão na nuvem."""
+    supabase_id = None
+    with get_connection() as conn:
+        row = conn.execute("SELECT supabase_id FROM despesas WHERE id=?", (despesa_id,)).fetchone()
+        if row and "supabase_id" in row.keys():
+            supabase_id = row["supabase_id"]
+        conn.execute("DELETE FROM despesas WHERE id=?", (despesa_id,))
+        conn.commit()
+
+    try:
+        from services.supabase_sync import sincronizar_item_supabase_async
+        param = f"id=eq.{supabase_id}" if supabase_id else f"id=eq.{despesa_id}"
+        sincronizar_item_supabase_async("despesas", dados=None, metodo="DELETE", query_params=param)
+    except Exception:
+        pass
+
+    return True
+
+
+def listar_despesas(mes: int = None, ano: int = None) -> list[dict]:
+    """
+    Lista despesas filtradas por mês/ano ou ano completo, ordenadas por data descrescente.
+    """
+    if mes and mes > 0:
+        prefix = f"{ano:04d}-{mes:02d}%"
+    elif ano and ano > 0:
+        prefix = f"{ano:04d}-%"
+    else:
+        prefix = "%"
+
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT id, tipo_categoria, descricao, numero_nf, valor, data_pagamento, observacoes, importacao_lote_id, nome_arquivo_origem, criado_em, supabase_id
+            FROM despesas
+            WHERE data_pagamento LIKE ?
+            ORDER BY data_pagamento DESC, id DESC
+        """, (prefix,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def salvar_despesas_em_lote(lista_despesas: list[dict], nome_arquivo: str = "") -> tuple[int, str]:
+    """
+    Insere uma lista de despesas em lote atômico (executemany) gerando um lote_id único.
+    Retorna (quantidade_inserida, lote_id).
+    Dispara sincronização em lote com o Supabase.
+    """
+    import uuid
+    if not lista_despesas:
+        return 0, ""
+
+    lote_id = uuid.uuid4().hex[:12]
+    nome_arq_limpo = (nome_arquivo or "").strip()
+
+    params = []
+    payload_supabase = []
+
+    for d in lista_despesas:
+        data_limpa = str(d.get("data_pagamento") or "").strip()[:10]
+        cat = str(d.get("tipo_categoria") or "outros").strip().lower()
+        desc = str(d.get("descricao") or "").strip()
+        nf = str(d.get("numero_nf") or "").strip()
+        val = float(d.get("valor") or 0.0)
+        obs = str(d.get("observacoes") or "").strip()
+
+        params.append((
+            cat, desc, nf, val, data_limpa, obs, lote_id, nome_arq_limpo
+        ))
+
+        payload_supabase.append({
+            "tipo_categoria": cat,
+            "descricao": desc,
+            "numero_nf": nf,
+            "valor": val,
+            "data_pagamento": data_limpa,
+            "observacoes": obs,
+            "importacao_lote_id": lote_id,
+            "nome_arquivo_origem": nome_arq_limpo
+        })
+
+    with get_connection() as conn:
+        conn.executemany("""
+            INSERT INTO despesas
+              (tipo_categoria, descricao, numero_nf, valor, data_pagamento, observacoes, importacao_lote_id, nome_arquivo_origem)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, params)
+        conn.commit()
+
+    qtd = len(params)
+
+    # Sincronização assíncrona do lote com Supabase
+    try:
+        from services.supabase_sync import sincronizar_item_supabase_async
+        sincronizar_item_supabase_async("despesas", payload_supabase, metodo="POST")
+    except Exception:
+        pass
+
+    return qtd, lote_id
+
+
+def reverter_importacao_lote(lote_id: str) -> int:
+    """
+    Remove todas as despesas vinculadas a um importacao_lote_id específico.
+    Dispara exclusão remota no Supabase. Retorna quantidade de linhas removidas.
+    """
+    if not lote_id:
+        return 0
+
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM despesas WHERE importacao_lote_id=?", (lote_id,))
+        conn.commit()
+        removidos = cur.rowcount
+
+    try:
+        from services.supabase_sync import sincronizar_item_supabase_async
+        sincronizar_item_supabase_async("despesas", dados=None, metodo="DELETE", query_params=f"importacao_lote_id=eq.{lote_id}")
+    except Exception:
+        pass
+
+    return removidos
+
+
+def listar_lotes_importacao() -> list[dict]:
+    """
+    Retorna os lotes de importação que possuem despesas ativas no banco:
+    [{'lote_id': str, 'nome_arquivo': str, 'data_importacao': str, 'quantidade_itens': int, 'valor_total': float}]
+    """
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT 
+                importacao_lote_id as lote_id,
+                COALESCE(nome_arquivo_origem, 'planilha_importada') as nome_arquivo,
+                MIN(criado_em) as data_importacao,
+                COUNT(*) as quantidade_itens,
+                SUM(valor) as valor_total
+            FROM despesas
+            WHERE importacao_lote_id IS NOT NULL AND importacao_lote_id != ''
+            GROUP BY importacao_lote_id, nome_arquivo_origem
+            ORDER BY MIN(criado_em) DESC, MIN(id) DESC
+        """).fetchall()
+        return [dict(r) for r in rows]
+
+
+def obter_total_despesas_por_periodo(mes: int = None, ano: int = None) -> dict:
+    """
+    Retorna o valor total somado e o agrupamento por categoria de despesas no período.
+    Retorna dict com:
+      - total_despesas: float
+      - categorias: dict com {tipo_cat: {'total': float, 'qtd': int, 'percentual': float}}
+    """
+    if mes and mes > 0:
+        prefix = f"{ano:04d}-{mes:02d}%"
+    elif ano and ano > 0:
+        prefix = f"{ano:04d}-%"
+    else:
+        prefix = "%"
+
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT tipo_categoria, COUNT(*) as qtd, SUM(valor) as total
+            FROM despesas
+            WHERE data_pagamento LIKE ?
+            GROUP BY tipo_categoria
+        """, (prefix,)).fetchall()
+
+        categorias_padrao = {
+            "moto_manutencao": {"label": "Moto / Entregador", "total": 0.0, "qtd": 0, "percentual": 0.0},
+            "combustivel":     {"label": "Combustível",         "total": 0.0, "qtd": 0, "percentual": 0.0},
+            "insumos_nf":      {"label": "Insumos & Fornec. NF","total": 0.0, "qtd": 0, "percentual": 0.0},
+            "fixo":            {"label": "Custos Fixos",        "total": 0.0, "qtd": 0, "percentual": 0.0},
+            "outros":          {"label": "Outros Gastos",       "total": 0.0, "qtd": 0, "percentual": 0.0},
+        }
+
+        total_geral = 0.0
+        for r in rows:
+            cat = str(r["tipo_categoria"] or "outros").lower().strip()
+            tot = float(r["total"] or 0.0)
+            qtd = int(r["qtd"] or 0)
+            total_geral += tot
+            if cat in categorias_padrao:
+                categorias_padrao[cat]["total"] = tot
+                categorias_padrao[cat]["qtd"] = qtd
+            else:
+                categorias_padrao["outros"]["total"] += tot
+                categorias_padrao["outros"]["qtd"] += qtd
+
+        # Calcular percentuais de participação
+        for k in categorias_padrao:
+            if total_geral > 0:
+                categorias_padrao[k]["percentual"] = (categorias_padrao[k]["total"] / total_geral) * 100.0
+            else:
+                categorias_padrao[k]["percentual"] = 0.0
+
+        return {
+            "total_despesas": total_geral,
+            "categorias": categorias_padrao
+        }
+
+
 # ── Balanço Geral e Fechamento ────────────────────────────────────────────────
 
 def calcular_balanco_mensal(mes: int = None, ano: int = None) -> dict:
@@ -1054,6 +1461,17 @@ def calcular_balanco_mensal(mes: int = None, ano: int = None) -> dict:
 
         lucro_bruto = faturamento_total - custo_insumos
 
+        # Consolidação de Despesas Operacionais e Custos
+        row_desp = conn.execute("""
+            SELECT COALESCE(SUM(valor), 0.0) as total
+            FROM despesas
+            WHERE data_pagamento LIKE ?
+        """, (prefix,)).fetchone()
+        total_despesas = float(row_desp["total"]) if row_desp else 0.0
+
+        lucro_liquido = faturamento_total - total_despesas
+        margem_lucro = ((lucro_liquido / faturamento_total) * 100.0) if faturamento_total > 0 else 0.0
+
         return {
             "mes": mes,
             "ano": ano,
@@ -1063,6 +1481,9 @@ def calcular_balanco_mensal(mes: int = None, ano: int = None) -> dict:
             "ticket_medio": ticket_medio,
             "custo_insumos": custo_insumos,
             "lucro_bruto": lucro_bruto,
+            "total_despesas": total_despesas,
+            "lucro_liquido": lucro_liquido,
+            "margem_lucro": margem_lucro,
             "modalidades": modalidades,
         }
 

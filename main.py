@@ -17,6 +17,7 @@ from ui.screen_admin import ScreenAdmin
 from ui.screen_history import ScreenHistory
 from ui.screen_balanco import ScreenBalanco
 from ui.screen_logs import ScreenLogs
+from ui.screen_kds import ScreenKDS
 from services.error_logger import setup_global_exception_handlers
 
 
@@ -98,8 +99,10 @@ class App(ctk.CTk):
             on_next=lambda: self._mostrar("delivery"),
             on_admin=self._abrir_admin,
             on_logs=self._abrir_logs,
+            on_kds=self._abrir_kds,
             on_historico=self._abrir_historico,
             on_balanco=self._abrir_balanco,
+            on_despesas=self._abrir_despesas,
             on_login=self._abrir_login,
             on_sync=self._recarregar_dados_sistema
         )
@@ -108,15 +111,19 @@ class App(ctk.CTk):
             on_next=lambda: self._mostrar("payment"),
             on_back=lambda: self._mostrar("cart"),
             on_admin=self._abrir_admin,
+            on_kds=self._abrir_kds,
             on_historico=self._abrir_historico,
-            on_balanco=self._abrir_balanco
+            on_balanco=self._abrir_balanco,
+            on_despesas=self._abrir_despesas
         )
         self._telas["payment"] = ScreenPayment(
             container, state=self._state,
             on_back=lambda: self._mostrar("delivery"),
             on_admin=self._abrir_admin,
+            on_kds=self._abrir_kds,
             on_historico=self._abrir_historico,
             on_balanco=self._abrir_balanco,
+            on_despesas=self._abrir_despesas,
             on_novo_pedido=self._novo_pedido
         )
 
@@ -169,10 +176,21 @@ class App(ctk.CTk):
         balanco = ScreenBalanco(self)
         balanco.focus()
 
+    def _abrir_despesas(self):
+        """Abre a janela dedicada de Lançamento de Despesas e Custos Operacionais."""
+        from ui.screen_despesas import ScreenDespesas
+        desp_win = ScreenDespesas(self)
+        desp_win.focus()
+
     def _abrir_logs(self):
         """Abre a janela de diagnóstico e logs de erro do sistema."""
         logs_win = ScreenLogs(self)
         logs_win.focus()
+
+    def _abrir_kds(self):
+        """Abre a tela de KDS (Kitchen Display System) para visualização de pedidos da cozinha."""
+        kds_win = ScreenKDS(self)
+        kds_win.focus()
 
     def _recarregar_dados_sistema(self):
         """Atualiza cardápio, produtos e taxas das telas quando configurações são importadas."""

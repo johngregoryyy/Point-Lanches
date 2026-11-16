@@ -4,7 +4,12 @@
 from datetime import datetime
 import customtkinter as ctk
 
-from database.db import calcular_balanco_mensal, ranking_produtos_vendidos, obter_estatisticas_pico
+from database.db import (
+    calcular_balanco_mensal, ranking_produtos_vendidos,
+    obter_estatisticas_pico, obter_total_despesas_por_periodo
+)
+from ui.screen_despesas import ScreenDespesas
+from ui.components.widgets import habilitar_feedback_clique
 from config import (
     COR_PRIMARIA, COR_PRIMARIA_HVR, COR_VERDE, COR_VERDE_HVR,
     COR_VERMELHO, COR_VERMELHO_HVR, COR_CINZA_BARRA,
@@ -122,6 +127,17 @@ class ScreenBalanco(ctk.CTkToplevel):
         )
         self._opt_ano.pack(side="left", padx=4)
 
+        btn_lancar_gasto = ctk.CTkButton(
+            filtro_box, text="💸 Despesas & NFs",
+            width=135, height=32,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color="#7F1D1D", hover_color="#991B1B",
+            corner_radius=6,
+            command=self._abrir_tela_despesas
+        )
+        btn_lancar_gasto.pack(side="left", padx=(10, 4))
+        habilitar_feedback_clique(btn_lancar_gasto, cor_flash="#DC2626")
+
         ctk.CTkButton(
             filtro_box, text="🔄 Atualizar",
             width=95, height=32,
@@ -129,7 +145,7 @@ class ScreenBalanco(ctk.CTkToplevel):
             fg_color=COR_PRIMARIA, hover_color=COR_PRIMARIA_HVR,
             corner_radius=6,
             command=self._atualizar_balanco
-        ).pack(side="left", padx=(8, 0))
+        ).pack(side="left", padx=(4, 0))
 
         # ── 2. Container Central com Scroll ──
         scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
@@ -144,17 +160,17 @@ class ScreenBalanco(ctk.CTkToplevel):
         )
         self._lbl_periodo_ativo.pack(fill="x", pady=(0, 8), padx=2)
 
-        # ── 3. Cards de Métricas Principais ──
+        # ── 3. Cards de Métricas Principais (Linha 1: Faturamento e Operação) ──
         cards_row = ctk.CTkFrame(scroll, fg_color="transparent")
-        cards_row.pack(fill="x", pady=(0, 10))
+        cards_row.pack(fill="x", pady=(0, 6))
         for c in range(4):
             cards_row.columnconfigure(c, weight=1)
 
-        # Card 1: Faturamento Total
+        # Card 1: Faturamento Bruto
         c1 = ctk.CTkFrame(cards_row, fg_color=COR_CINZA_BARRA, corner_radius=10, height=88)
         c1.grid(row=0, column=0, sticky="ew", padx=(0, 6))
         c1.pack_propagate(False)
-        ctk.CTkLabel(c1, text="FATURAMENTO TOTAL", font=ctk.CTkFont(size=11, weight="bold"), text_color=COR_TEXTO_SUAVE).pack(pady=(10, 2), padx=12, anchor="w")
+        ctk.CTkLabel(c1, text="FATURAMENTO BRUTO", font=ctk.CTkFont(size=11, weight="bold"), text_color=COR_TEXTO_SUAVE).pack(pady=(10, 2), padx=12, anchor="w")
         self._lbl_fat_total = ctk.CTkLabel(c1, text="R$ 0,00", font=ctk.CTkFont(size=20, weight="bold"), text_color=COR_VERDE)
         self._lbl_fat_total.pack(padx=12, anchor="w")
 
@@ -182,6 +198,36 @@ class ScreenBalanco(ctk.CTkToplevel):
         self._lbl_ticket_medio = ctk.CTkLabel(c4, text="R$ 0,00", font=ctk.CTkFont(size=20, weight="bold"), text_color="#A78BFA")
         self._lbl_ticket_medio.pack(padx=12, anchor="w")
 
+        # ── 3B. Cards de Resultado Real (Linha 2: Despesas, Lucro Líquido e Margem) ──
+        cards_resultado = ctk.CTkFrame(scroll, fg_color="transparent")
+        cards_resultado.pack(fill="x", pady=(0, 10))
+        for c in range(3):
+            cards_resultado.columnconfigure(c, weight=1)
+
+        # Card D1: Total de Despesas / Custos
+        cd1 = ctk.CTkFrame(cards_resultado, fg_color=COR_CINZA_BARRA, corner_radius=10, height=88)
+        cd1.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        cd1.pack_propagate(False)
+        ctk.CTkLabel(cd1, text="TOTAL DE DESPESAS / NFs", font=ctk.CTkFont(size=11, weight="bold"), text_color=COR_TEXTO_SUAVE).pack(pady=(10, 2), padx=12, anchor="w")
+        self._lbl_total_despesas = ctk.CTkLabel(cd1, text="R$ 0,00", font=ctk.CTkFont(size=20, weight="bold"), text_color=COR_VERMELHO)
+        self._lbl_total_despesas.pack(padx=12, anchor="w")
+
+        # Card D2: Lucro Líquido Real
+        cd2 = ctk.CTkFrame(cards_resultado, fg_color=COR_CINZA_BARRA, corner_radius=10, height=88)
+        cd2.grid(row=0, column=1, sticky="ew", padx=3)
+        cd2.pack_propagate(False)
+        ctk.CTkLabel(cd2, text="LUCRO LÍQUIDO REAL", font=ctk.CTkFont(size=11, weight="bold"), text_color=COR_TEXTO_SUAVE).pack(pady=(10, 2), padx=12, anchor="w")
+        self._lbl_lucro_liquido = ctk.CTkLabel(cd2, text="R$ 0,00", font=ctk.CTkFont(size=20, weight="bold"), text_color=COR_VERDE)
+        self._lbl_lucro_liquido.pack(padx=12, anchor="w")
+
+        # Card D3: Margem de Lucro (%)
+        cd3 = ctk.CTkFrame(cards_resultado, fg_color=COR_CINZA_BARRA, corner_radius=10, height=88)
+        cd3.grid(row=0, column=2, sticky="ew", padx=(6, 0))
+        cd3.pack_propagate(False)
+        ctk.CTkLabel(cd3, text="MARGEM DE LUCRO LÍQUIDO", font=ctk.CTkFont(size=11, weight="bold"), text_color=COR_TEXTO_SUAVE).pack(pady=(10, 2), padx=12, anchor="w")
+        self._lbl_margem_lucro = ctk.CTkLabel(cd3, text="0,0 %", font=ctk.CTkFont(size=20, weight="bold"), text_color="#38BDF8")
+        self._lbl_margem_lucro.pack(padx=12, anchor="w")
+
         # ── Banner de Lucro Bruto Estimado & Insumos ──
         banner_lucro = ctk.CTkFrame(scroll, fg_color="#1E2430", corner_radius=8, height=38)
         banner_lucro.pack(fill="x", pady=(0, 12))
@@ -192,6 +238,21 @@ class ScreenBalanco(ctk.CTkToplevel):
             font=ctk.CTkFont(size=12, weight="bold"), text_color="#E2E8F0"
         )
         self._lbl_lucro_bruto.pack(side="left", padx=14, pady=8)
+
+        # ── 3C. Gráfico Visual de Distribuição de Despesas por Tipo ──
+        desp_card = ctk.CTkFrame(scroll, fg_color=COR_CINZA_BARRA, corner_radius=10)
+        desp_card.pack(fill="x", pady=(0, 12))
+        desp_card.columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            desp_card,
+            text="💸  DISTRIBUIÇÃO DOS CUSTOS OPERACIONAIS POR CATEGORIA",
+            font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=COR_VERMELHO
+        ).pack(anchor="w", padx=16, pady=(12, 8))
+
+        self._despesas_chart_container = ctk.CTkFrame(desp_card, fg_color="transparent")
+        self._despesas_chart_container.pack(fill="x", padx=16, pady=(0, 14))
 
         # ── 4. Gráfico Visual Nativo de Meios de Pagamento ──
         chart_card = ctk.CTkFrame(scroll, fg_color=COR_CINZA_BARRA, corner_radius=10)
@@ -412,20 +473,34 @@ class ScreenBalanco(ctk.CTkToplevel):
             tm = dados["ticket_medio"]
             custo = dados["custo_insumos"]
             lucro = dados["lucro_bruto"]
+            tot_desp = dados.get("total_despesas", 0.0)
+            lucro_liq = dados.get("lucro_liquido", fat - tot_desp)
+            margem = dados.get("margem_lucro", 0.0)
 
             fat_fmt = f"R$ {fat:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
             tax_fmt = f"R$ {tax:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
             tm_fmt = f"R$ {tm:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
             custo_fmt = f"R$ {custo:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
             lucro_fmt = f"R$ {lucro:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            desp_fmt = f"R$ {tot_desp:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            lucro_liq_fmt = f"R$ {lucro_liq:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
             self._lbl_fat_total.configure(text=fat_fmt)
             self._lbl_qtd_pedidos.configure(text=f"{qtd} pedidos")
             self._lbl_taxas_total.configure(text=tax_fmt)
             self._lbl_ticket_medio.configure(text=tm_fmt)
+            self._lbl_total_despesas.configure(text=desp_fmt)
+
+            cor_lucro_liq = COR_VERDE if lucro_liq >= 0 else COR_VERMELHO
+            self._lbl_lucro_liquido.configure(text=lucro_liq_fmt, text_color=cor_lucro_liq)
+            self._lbl_margem_lucro.configure(text=f"{margem:.1f} %", text_color=cor_lucro_liq)
+
             self._lbl_lucro_bruto.configure(
-                text=f"💰  Lucro Bruto Estimado: {lucro_fmt}   │   Custos de Insumos: {custo_fmt} (Módulo preparado no SQLite)"
+                text=f"💰  Lucro Bruto: {lucro_fmt}   │   Despesas e NFs: {desp_fmt}   │   Lucro Líquido: {lucro_liq_fmt} ({margem:.1f}%)"
             )
+
+            # ── Renderizar Gráfico Visual de Despesas por Categoria ──
+            self._renderizar_grafico_despesas(mes=mes, ano=ano)
 
             # ── Renderizar Gráfico Visual de Barras ──
             for w in self._chart_container.winfo_children():
@@ -554,6 +629,98 @@ class ScreenBalanco(ctk.CTkToplevel):
         finally:
             if hasattr(self, "_overlay"):
                 self._overlay.hide()
+
+    def _abrir_tela_despesas(self):
+        """Abre a tela modal de lançamento e auditoria de despesas operacionais."""
+        win_despesas = ScreenDespesas(self, on_change=self._atualizar_balanco)
+        win_despesas.focus()
+
+    def _renderizar_grafico_despesas(self, mes: int = None, ano: int = None):
+        """Renderiza a distribuição percentual e valores de despesas por categoria."""
+        for w in self._despesas_chart_container.winfo_children():
+            w.destroy()
+
+        dados_desp = obter_total_despesas_por_periodo(mes=mes, ano=ano)
+        total_desp = dados_desp.get("total_despesas", 0.0)
+        categorias = dados_desp.get("categorias", {})
+
+        if total_desp == 0:
+            ctk.CTkLabel(
+                self._despesas_chart_container,
+                text="ℹ️ Nenhuma despesa ou custo operacional lançado neste período.",
+                font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE
+            ).pack(pady=12)
+            return
+
+        cores_desp = {
+            "moto_manutencao": "#F59E0B",  # Âmbar/Dourado (Moto)
+            "combustivel":     "#EF4444",  # Vermelho (Combustível)
+            "insumos_nf":      "#0284C7",  # Azul Point (Compras de Insumos/NF)
+            "fixo":            "#A78BFA",  # Roxo suave (Custos Fixos)
+            "outros":          "#94A3B8",  # Cinza ardósia (Outros)
+        }
+        icones_desp = {
+            "moto_manutencao": "🛵",
+            "combustivel":     "⛽",
+            "insumos_nf":      "📦",
+            "fixo":            "🏢",
+            "outros":          "🧾",
+        }
+
+        for cat_k, item in categorias.items():
+            if item["total"] == 0 and item["qtd"] == 0:
+                continue
+
+            part = item.get("percentual", 0.0)
+            prop = (item["total"] / total_desp) if total_desp > 0 else 0.0
+            cor = cores_desp.get(cat_k, "#94A3B8")
+            ico = icones_desp.get(cat_k, "💸")
+
+            row_c = ctk.CTkFrame(self._despesas_chart_container, fg_color="transparent", height=32)
+            row_c.pack(fill="x", pady=4)
+            row_c.pack_propagate(False)
+
+            ctk.CTkLabel(
+                row_c,
+                text=f"{ico}  {item['label']}",
+                font=ctk.CTkFont(size=12, weight="bold"),
+                width=190, anchor="w"
+            ).pack(side="left", padx=(4, 8))
+
+            bar = ctk.CTkProgressBar(
+                row_c,
+                height=16,
+                corner_radius=8,
+                fg_color="#262D3D",
+                progress_color=cor
+            )
+            bar.pack(side="left", fill="x", expand=True, padx=(0, 12))
+            bar.set(prop)
+
+            ctk.CTkLabel(
+                row_c,
+                text=f"{part:5.1f} %",
+                font=ctk.CTkFont(size=12, weight="bold"),
+                text_color=cor,
+                width=65, anchor="e"
+            ).pack(side="left", padx=4)
+
+            val_fmt = f"R$ {item['total']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            ctk.CTkLabel(
+                row_c,
+                text=val_fmt,
+                font=ctk.CTkFont(size=12, weight="bold"),
+                text_color=COR_TEXTO,
+                width=110, anchor="e"
+            ).pack(side="left", padx=4)
+
+            ctk.CTkLabel(
+                row_c,
+                text=f"({item['qtd']} reg.)",
+                font=ctk.CTkFont(size=11),
+                text_color=COR_TEXTO_SUAVE,
+                width=75, anchor="e"
+            ).pack(side="left", padx=(4, 0))
 
     def _renderizar_grafico_picos(self):
         """Renderiza o gráfico de barras dos horários ou dias de maior pico de pedidos."""
@@ -862,11 +1029,16 @@ class ScreenBalanco(ctk.CTkToplevel):
         tax_fmt = f"R$ {dados['total_taxas']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
         tm_fmt = f"R$ {dados['ticket_medio']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
         lucro_fmt = f"R$ {dados['lucro_bruto']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        desp_fmt = f"R$ {dados.get('total_despesas', 0.0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        lucro_liq_fmt = f"R$ {dados.get('lucro_liquido', 0.0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        margem_txt = f"{dados.get('margem_lucro', 0.0):.1f}%"
 
         linhas = [
             f"=== BALANÇO FINANCEIRO - POINT LANCHES ===",
             f"Período: {periodo_desc}",
-            f"Faturamento Total: {fat_fmt}",
+            f"Faturamento Bruto: {fat_fmt}",
+            f"Total de Despesas / NFs: {desp_fmt}",
+            f"Lucro Líquido Real: {lucro_liq_fmt} (Margem: {margem_txt})",
             f"Pedidos Realizados: {dados['total_pedidos']}",
             f"Taxas de Tele-Entrega: {tax_fmt}",
             f"Ticket Médio: {tm_fmt}",

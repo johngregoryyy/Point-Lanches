@@ -418,3 +418,94 @@ Sempre que fizer alterações no código Python:
   - Corrigida a consulta `listar_pedidos` que utilizava `ORDER BY id DESC`. Quando múltiplos terminais criavam pedidos ou quando o histórico era sincronizado do Supabase, `id`s locais auto-incrementados causavam inversões e desordem visual nas comandas.
   - Nova consulta força ordenação cronológica estrita: `SELECT * FROM pedidos ORDER BY COALESCE(datetime(criado_em), criado_em) DESC, numero DESC, id DESC LIMIT ?`.
   - Garante que novos pedidos e comandas importadas da nuvem apareçam sempre na ordem exata de criação (mais recentes no topo).
+
+### 9.9. Módulo KDS (Kitchen Display System - Tela da Cozinha & Chapeiro) (v1.1.9)
+- **Painel em Tempo Real para Produção e Chapa (`ui/screen_kds.py`):**
+  - Criação da interface dedicada `ScreenKDS` em janela Toplevel com grid responsivo de comandas para operadores de cozinha e chapeiros.
+  - Botão de acesso rápido `👨‍🍳 KDS` integrado em destaque nas `TopBars` de todas as telas operacionais (`ScreenCart`, `ScreenDelivery`, `ScreenPayment`).
+- **Eliminação Imediata dos Pedidos Concluídos da Fila de Produção:**
+  - A aba principal `"🔥 Em Produção"` exibe estritamente os pedidos ativos (`pendente` e `preparando`).
+  - Ao clicar no botão verde `[✅ Concluir / Saiu p/ Entrega]`, o pedido é marcado como `entregue` e **sai imediatamente da tela do chapeiro**, mantendo a bancada limpa e sem poluição visual.
+- **Aba de Recuperação `"📋 Concluídos / Reabrir"`:**
+  - Nova aba com seletor direto no cabeçalho do KDS (`listar_pedidos_kds_finalizados`).
+  - Exibe a lista dos pedidos finalizados recentemente com detalhes de comanda, cliente, endereço, itens e valor.
+  - **Botão `[↩️ Reabrir p/ Chapa]`:** Caso o operador encerre uma comanda sem querer, basta 1 toque para o pedido retornar instantaneamente à produção na chapa (`status_preparo = 'preparando'`).
+  - Botão `[💬 Copiar Zap]` para regerar e copiar a mensagem do pedido para a área de transferência.
+  - Botão `[🖨]` para reimpressão imediata de cupom térmico.
+- **Geração Automática de Mensagem Personalizada para WhatsApp:**
+  - Função `gerar_mensagem_whatsapp(pedido)`: Monta mensagem formatada com negritos nativos do WhatsApp:
+    - **Para Tele-Entrega:** Saudação calorosa com primeiro nome do cliente, número do pedido com 3 dígitos, aviso de que acabou de sair para entrega, endereço detalhado com complemento, itens e observações, total em R$ com forma de pagamento (e cálculo de troco se houver).
+    - **Para Balcão:** Notificação informando que o pedido já está quentinho pronto para retirada no balcão.
+  - **Cópia Instantânea para o Clipboard do Windows:**
+    - Ao concluir o pedido, a mensagem é copiada automaticamente para a Área de Transferência (`clipboard_append`).
+    - Exibição de banner de notificação verde no topo do KDS avisando que o texto já está pronto no `Ctrl+V` para colar no WhatsApp.
+    - Botão `[👁️ Ver Mensagem]` no banner que permite visualizar a mensagem completa e recopiar a qualquer momento.
+- **Semáforo Cronológico de Tempo de Espera (Rigoroso Zero Laranja):**
+  - Cálculo dinâmico do tempo decorrido desde a abertura da comanda:
+    - `< 15 min`: Normal (Borda Azul Point `#0284C7`)
+    - `15 a 30 min`: Alerta de tempo (Borda Azul Claro `#38BDF8`)
+    - `> 30 min`: Atraso crítico (Borda Vermelha `#EF4444`)
+  - Auto-refresh não-bloqueante a cada 5 segundos com cronômetro contínuo.
+- **Visualização de Itens e Observações Críticas:**
+  - Destaque chamativo em amarelo (`#FDE047`) para todas as observações do cliente (*"Sem cebola"*, *"Bem passado"*, *"Molho à parte"*).
+  - Ícones para rápida identificação de comida (🍔) vs bebidas (🥤).
+- **Sincronização em Nuvem (Supabase):**
+  - Envio e atualização do `status_preparo` propagado assincronamente via Supabase REST (`PATCH pedidos?id=eq.X`), com tolerância a schemas remotos em transição.
+
+### 9.10. Módulo de Gestão de Despesas e Custos Operacionais (v1.1.9)
+- **Persistência Estruturada (`despesas`):**
+  - Criação da tabela `despesas` e do índice cronológico `idx_despesas_data` em `database/db.py` através do motor de migração retrocompatível automática.
+  - Campos suportados: `id`, `tipo_categoria` (`moto_manutencao`, `combustivel`, `insumos_nf`, `fixo`, `outros`), `descricao`, `numero_nf`, `valor`, `data_pagamento`, `observacoes`, `supabase_id`, `criado_em`.
+  - Funções CRUD implementadas: `salvar_despesa`, `excluir_despesa`, `listar_despesas` e `obter_total_despesas_por_periodo`.
+- **Interface Gráfica Dedicada (`ScreenDespesas` / `ui/screen_despesas.py`):**
+  - Formulário com validação monetária, preenchimento inteligente da data atual e alturas de entrada em 34px (conforme padrão de UI).
+  - Tabela lateral com histórico ordenado por data decrescente, visualização de notas fiscais/comprovantes e botão de exclusão rápida (`🗑️`).
+  - Totalizadores dinâmicos no topo (Total no período e quantidade de lançamentos).
+- **Consolidação no Painel de Balanço Geral (`ScreenBalanco`):**
+  - Integração de `calcular_balanco_mensal` com despesas reais, apurando:
+    - **Faturamento Bruto:** Soma total dos pedidos fechados.
+    - **Total de Despesas / NFs:** Soma dos custos operacionais no período (em `COR_VERMELHO` `#EF4444`).
+    - **Lucro Líquido Real:** `(Faturamento Bruto - Total de Despesas)` com coloração dinâmica (`COR_VERDE` para lucro e `COR_VERMELHO` para prejuízo).
+    - **Margem de Lucro (%):** `(Lucro Líquido / Faturamento Bruto) * 100`.
+  - Novo gráfico visual de barras com distribuição de despesas por categoria (`moto_manutencao`, `combustivel`, `insumos_nf`, `fixo`, `outros`).
+  - Atualização do botão `📋 Copiar Resumo` para incluir Faturamento Bruto, Total de Despesas e Lucro Líquido Consolidado.
+- **Atalhos e Acessos Rápidos:**
+  - Botão `💸 Despesas & NFs` no cabeçalho da `ScreenBalanco` e no header da `ScreenAdmin`.
+  - Botão `💸` adicionado nas `TopBars` das telas operacionais (`Cardápio`, `Entrega`, `Pagamento`).
+
+### 9.11. Importação em Lote via Planilhas, Modelo Automatizado e Reversão em Lote (v1.1.9)
+- **Estrutura de Lote no Banco de Dados (`database/db.py`):**
+  - Adição retrocompatível das colunas `importacao_lote_id TEXT` e `nome_arquivo_origem TEXT` na tabela `despesas`.
+  - Criação do índice `idx_despesas_lote` para buscas, exclusões e agrupamentos atômicos em lote.
+  - Implementação de `salvar_despesas_em_lote(lista_despesas, nome_arquivo)`:
+    - Gera `lote_id` único baseado em `uuid.uuid4().hex[:12]`.
+    - Executa inserção em transação atômica única no SQLite via `executemany`.
+    - Dispara sincronização em lote assíncrona para a nuvem (`POST /rest/v1/despesas`).
+  - Implementação de `reverter_importacao_lote(lote_id)`:
+    - Exclui em 1 comando todas as despesas vinculadas ao `importacao_lote_id`.
+    - Dispara expurgo remoto no Supabase (`DELETE /rest/v1/despesas?importacao_lote_id=eq.{lote_id}`).
+    - Recalcula automaticamente o balanço e totalizadores.
+  - Implementação de `listar_lotes_importacao()`:
+    - Agrupa os lotes ativos com metadados de arquivo, data/hora da importação, quantidade de itens e valor total somado.
+- **Serviço de Processamento de Planilhas (`services/despesas_import_service.py`):**
+  - `gerar_modelo_despesas(caminho_destino)`:
+    - Criação de planilha modelo estruturada `.xlsx` (com `openpyxl`) ou `.csv` (com UTF-8-BOM).
+    - Cabeçalhos formatados com preenchimento em Azul Point (`#0284C7`), fontes em negrito e colunas auto-dimensionadas.
+    - Exemplos comentados de despesas cobrindo manutenção de motos, combustível e notas fiscais de insumos.
+  - `parse_planilha_despesas(caminho_arquivo)`:
+    - Parser universal tolerante a `.xlsx`, `.xls` e `.csv` (detecção automática de separadores `,` ou `;`).
+    - Validação de datas nos formatos `YYYY-MM-DD` e `DD/MM/YYYY`.
+    - Normalização de categorias para chaves do sistema (`moto_manutencao`, `combustivel`, `insumos_nf`, `fixo`, `outros`).
+    - Conversão monetária tolerante a padrões brasileiros (`380,50` ou `380.50` com prefixos `R$`).
+    - Tratamento de linhas inválidas ou em branco com lista detalhada de alertas e avisos ao operador.
+- **Interface Gráfica Integrada (`ui/screen_despesas.py`):**
+  - Botão `[📥 Baixar Modelo]`: Diálogo nativo `filedialog.asksaveasfilename` para salvar o modelo em branco pronto para preenchimento.
+  - Botão `[📊 Importar Planilha]`: Diálogo `filedialog.askopenfilename`, validação em tempo real e abertura de modal de confirmação:
+    - Resumo claro: nome do arquivo, quantidade de lançamentos e valor total somado.
+    - Caixa com rolagem contendo linhas e avisos ignorados, se houver.
+    - Gravação atômica instantânea e atualização em tempo real de balanço e tabela.
+  - Painel de Reversão `[↩️ Reverter Lote]`:
+    - Listagem de todos os lotes de planilhas importadas com botão `[🗑️ Reverter Lote]`.
+    - Modal de confirmação crítica com alerta de recálculo de balanço.
+    - Exclusão instantânea do lote sem travar a interface.
+  - Marcador visual `📊 [Planilha]` na descrição das despesas originadas de importação.

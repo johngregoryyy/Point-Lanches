@@ -202,11 +202,32 @@ def puxar_dados_do_supabase(timeout: int = 8) -> bool:
 
 
 def sincronizar_item_supabase_async(tabela: str, dados: Any, metodo: str = "POST", query_params: str = "", prefer: Optional[str] = None):
-    """Envia alteração em segundo plano para o Supabase se autenticado."""
+    """Envia alteração em segundo plano para o Supabase se autenticado com fallback resiliente de schema."""
     def _worker():
         try:
             endpoint = f"{tabela}{'?' + query_params if query_params else ''}"
-            _fazer_requisicao(endpoint, metodo=metodo, dados=dados, prefer=prefer)
+            try:
+                _fazer_requisicao(endpoint, metodo=metodo, dados=dados, prefer=prefer)
+            except Exception as e_req:
+                err_str = str(e_req)
+                # Fallback resiliente caso as colunas de lote em despesas ainda não tenham sido criadas no Supabase
+                if tabela == "despesas" and isinstance(dados, list) and ("importacao_lote_id" in err_str or "PGRST204" in err_str or "400" in err_str):
+                    dados_fallback = []
+                    for item in dados:
+                        if isinstance(item, dict):
+                            item_copy = dict(item)
+                            item_copy.pop("importacao_lote_id", None)
+                            item_copy.pop("nome_arquivo_origem", None)
+                            dados_fallback.append(item_copy)
+                        else:
+                            dados_fallback.append(item)
+                    _fazer_requisicao(endpoint, metodo=metodo, dados=dados_fallback, prefer=prefer)
+                elif tabela == "pedidos" and isinstance(dados, dict) and ("status_preparo" in err_str or "PGRST204" in err_str):
+                    dados_copy = dict(dados)
+                    dados_copy.pop("status_preparo", None)
+                    _fazer_requisicao(endpoint, metodo=metodo, dados=dados_copy, prefer=prefer)
+                else:
+                    raise e_req
         except Exception:
             pass
 
@@ -243,10 +264,19 @@ def enviar_pedido_supabase_async(pedido: Dict[str, Any], itens: List[Dict[str, A
                 "forma_pgto": str(pedido.get("forma_pgto") or ""),
                 "valor_pago": float(pedido.get("valor_pago", 0.0) or 0.0),
                 "troco": float(pedido.get("troco", 0.0) or 0.0),
-                "status": "fechado"
+                "status": "fechado",
+                "status_preparo": str(pedido.get("status_preparo") or "pendente")
             }
 
-            resp_ped = _fazer_requisicao("pedidos", metodo="POST", dados=[payload_pedido])
+            try:
+                resp_ped = _fazer_requisicao("pedidos", metodo="POST", dados=[payload_pedido])
+            except Exception as e_post:
+                # Fallback se a coluna status_preparo não existir ainda no Supabase
+                if "status_preparo" in str(e_post) or "PGRST204" in str(e_post):
+                    payload_pedido.pop("status_preparo", None)
+                    resp_ped = _fazer_requisicao("pedidos", metodo="POST", dados=[payload_pedido])
+                else:
+                    raise e_post
             if resp_ped and len(resp_ped) > 0:
                 pedido_supabase_id = resp_ped[0]["id"]
                 if id_local:
@@ -381,8 +411,8 @@ def sincronizar_pedidos_com_supabase(timeout: int = 8) -> bool:
                         INSERT INTO pedidos
                           (numero, cliente_nome, cliente_fone, endereco_rua, endereco_num,
                            endereco_comp, endereco_bairro, endereco_ref,
-                           subtotal, taxa_entrega, total, forma_pgto, valor_pago, troco, status, criado_em, supabase_id)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                           subtotal, taxa_entrega, total, forma_pgto, valor_pago, troco, status, status_preparo, criado_em, supabase_id)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """, (
                         rem.get("numero", 0),
                         rem.get("cliente_nome", ""),
@@ -399,6 +429,7 @@ def sincronizar_pedidos_com_supabase(timeout: int = 8) -> bool:
                         float(rem.get("valor_pago", 0.0) or 0.0),
                         float(rem.get("troco", 0.0) or 0.0),
                         rem.get("status", "fechado"),
+                        rem.get("status_preparo", "pendente") or "pendente",
                         data_normalizada,
                         rem["id"]
                     ))

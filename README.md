@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![Versão](https://img.shields.io/badge/Vers%C3%A3o-1.1.8-00C853?style=for-the-badge&logo=git)
+![Versão](https://img.shields.io/badge/Vers%C3%A3o-1.1.9-00C853?style=for-the-badge&logo=git)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![CustomTkinter](https://img.shields.io/badge/Interface-CustomTkinter-1f538d?style=for-the-badge)
 ![Supabase](https://img.shields.io/badge/Cloud-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)
@@ -12,7 +12,7 @@
 **Sistema Comercial de Ponto de Venda (PDV) e Tele-Entrega de Alta Performance**  
 *Desenvolvido sob medida para operações rápidas de lanchonete, balcão e delivery.*
 
-[Novidades v1.1.8](https://github.com/johngregoryyy/Point-Lanches/releases/tag/v1.1.8) •
+[Novidades v1.1.9](https://github.com/johngregoryyy/Point-Lanches/releases/tag/v1.1.9) •
 [Instalação](#-instalação-e-execução) •
 [Recursos](#-principais-recursos) •
 [Arquitetura](#-arquitetura-e-tecnologias) •
@@ -37,6 +37,14 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 - **Diferenciação Comida vs. Bebida:** Chave seletora por categoria que identifica automaticamente produtos do tipo bebida, suprimindo adicionais e observações rápidas para acelerar o lançamento.
 - **Personalização de Itens:** Pop-up com seleção de adicionais múltiplos (+ Bacon, + Queijo, etc.) e observações rápidas dinâmicas (*"Sem Cebola"*, *"Molho à Parte"*, *"Bem Passado"*), com edição cadastral direto no painel administrativo.
 - **Carrinho Lateral Fixo:** Visualização contínua dos itens adicionados, edição de quantidade, remoção rápida e cálculo dinâmico de subtotal.
+
+### 👨‍🍳 2. KDS (Kitchen Display System - Painel da Cozinha & Chapeiro)
+- **Fila em Tempo Real Sem Poluição Visual:** A aba `"🔥 Em Produção"` exibe estritamente os pedidos ativos na chapa. Ao concluir, o pedido sai imediatamente da tela de produção.
+- **Aba de Recuperação `"📋 Concluídos / Reabrir"`:** Lista dos pedidos finalizados recentemente com botão `[↩️ Reabrir p/ Chapa]` para retornar a comanda à produção em 1 clique caso encerrada acidentalmente.
+- **Notificação Automática no WhatsApp:** Ao concluir a comanda, o sistema gera automaticamente uma mensagem amigável e personalizada com os dados do pedido (cliente, lanches, endereço de tele, troco e total), copia direto para a Área de Transferência (Clipboard do Windows) e exibe banner com visualização rápida para colar no WhatsApp (`Ctrl+V`).
+- **Semáforo Cronológico:** Cores dinâmicas por tempo de espera (<15m normal em Azul Point, 15-30m alerta em Azul Claro, >30m atrasado em Vermelho).
+- **Destaque de Observações:** Observações de preparo ("Sem cebola", "Ponto da carne") em destaque amarelo chamativo (`#FDE047`).
+- **Diferenciação de Ícones:** Distinção imediata de comidas (🍔) e bebidas (🥤) com reemissão instantânea da comanda na impressora térmica se necessário.
 
 ### 🛵 2. Módulo de Tele-Entrega & Inteligência Geográfica
 - **Base Oficial de Dois Irmãos - RS:** Mais de 60 vias mapeadas e categorizadas (avenidas, travessões, estradas e bairros).
@@ -72,11 +80,17 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
   - **Evolução Histórica:** Curva comparativa de faturamento diário e mensal.
 - **Exportação Rápida:** Botão para cópia do resumo executivo consolidado para o clipboard (WhatsApp/relatórios).
 
-### 📜 7. Central de Logs de Erros e Auditoria (Novo na v1.1.6)
+### 📜 7. Central de Logs de Erros e Auditoria (v1.1.6)
 - **Acesso Rápido na Barra Superior:** Botão `📜` ao lado de `⚙ Ajustes` para abertura imediata pelo suporte ou operador.
 - **Captura Global de Exceções:** Handlers automáticos instalados no Tkinter (`report_callback_exception`), no interpretador (`sys.excepthook`) e em threads assíncronas (`threading.excepthook`).
 - **Painel de Diagnóstico em 2 Colunas:** Listagem cronológica agrupada por data/hora, badges de status por gravidade (Crítico, Erro, Exceção, Impressora, Rede, Supabase) e visualizador com cópia rápida do traceback.
 - **Auditoria Remota:** Logs salvos localmente e enviados em background para o Supabase para monitoramento centralizado de problemas de hardware ou rede.
+
+### 💸 8. Gestão de Despesas, Custos e Importação em Lote (Novo na v1.1.9)
+- **Painel Financeiro Integrado (`ScreenDespesas`):** Cadastro ágil de despesas operacionais divididas por categoria (Manutenção de Motos, Combustível, NF de Insumos/Fornecedor, Custos Fixos e Outros).
+- **Importação em Lote via Excel (.xlsx) e CSV:** Importação massiva de notas fiscais e comprovantes em 1 clique com geração automática de modelo estruturado (`[📥 Baixar Modelo]`) e validação prévia com pré-visualização.
+- **Mecanismo de Reversão de Lotes (`[↩️ Reverter Lote]`):** Histórico de planilhas importadas com exclusão atômica de lotes incorretos em um único comando, desvinculando os registros e recalculando balanços na hora.
+- **Balanço Geral Consolidado com Lucro Real:** Painel `ScreenBalanco` consolida Faturamento Bruto vs. Despesas Totais apurando Lucro Líquido Real, Margem Operacional (%) e distribuição percentual de custos por categoria.
 
 ---
 
@@ -86,7 +100,7 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 point_lanches/
 ├── main.py                  # Ponto de entrada, ciclo de vida e gerenciamento de telas
 ├── config.py                # Cores, layouts, regras de negócio e constantes de rede
-├── version.py               # Controle centralizado da versão (v1.1.8)
+├── version.py               # Controle centralizado da versão (v1.1.9)
 ├── point_lanches.db         # Banco de dados local SQLite (modo WAL de alto desempenho)
 │
 ├── database/                # Camada de Persistência Local
@@ -96,7 +110,8 @@ point_lanches/
 ├── services/                # Camada de Serviços e Integrações
 │   ├── supabase_client.py   # Gerenciamento de autenticação e tokens JWT do Supabase
 │   ├── supabase_sync.py     # Motor de sincronização em lote assíncrono
-│   └── error_logger.py      # Captura global de exceções e auditoria
+│   ├── error_logger.py      # Captura global de exceções e auditoria
+│   └── despesas_import_service.py # Geração de modelos e parser Excel/CSV
 │
 ├── printer/                 # Camada de Impressão ESC/POS
 │   ├── escpos_printer.py    # Drivers de comunicação via TCP 9100 e Winspool RAW
@@ -108,7 +123,9 @@ point_lanches/
 │   ├── screen_payment.py    # Tela 3: Pagamento, troco, PIX e confirmação
 │   ├── screen_admin.py      # Tela 4: Gestão do cardápio, adicionais, taxas e impressora
 │   ├── screen_history.py    # Tela 5: Histórico de comandas, reimpressão e exclusão
-│   ├── screen_balanco.py    # Tela 6: Balanço financeiro e gráficos de picos
+│   ├── screen_kds.py        # KDS: Painel da Cozinha, Chapa e Gestão de Espera
+│   ├── screen_despesas.py   # Módulo de Despesas, Custos e Importação em Lote
+│   ├── screen_balanco.py    # Tela 6: Balanço financeiro, lucro líquido e gráficos
 │   ├── screen_logs.py       # Tela 7: Central de logs de erro e auditoria
 │   ├── screen_auth.py       # Modal de login/autenticação no Supabase
 │   └── components/          # Widgets reutilizáveis (TopBar, Card, ChipButton, Modais)
@@ -136,7 +153,7 @@ Para garantir que o software execute com máxima velocidade mesmo sob alta deman
 
 ### Opção 1: Executável Instalador (Recomendado para Produção)
 Baixe o instalador mais recente na página de [Releases](https://github.com/johngregoryyy/Point-Lanches/releases):
-1. Execute o arquivo `PointLanches-Setup-v1.1.8.exe`.
+1. Execute o arquivo `PointLanches-Setup-v1.1.9.exe`.
 2. Siga o assistente de instalação (cria atalho na Área de Trabalho e no Menu Iniciar).
 3. O sistema já vem pronto para uso, com auto-atualizador embutido.
 
