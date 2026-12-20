@@ -98,6 +98,7 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 
 ## 🆕 Novidades da v1.2.2
 - Combos também geram o aviso de bebida no cupom.
+- Atualização automática mais rápida: baixa pelo caminho normal do GitHub, troca sozinha se falhar ou ficar lento e confere o arquivo recebido.
 
 ## 🆕 Novidades da v1.2.1
 - Recibo redesenhado: endereço, total e pagamento em letras grandes.

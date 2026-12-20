@@ -283,6 +283,7 @@ Sempre que fizer alterações no código Python:
 - **Checagem Silenciosa em Background:** 2 segundos após iniciar a interface gráfica, uma thread separada consulta `https://api.github.com/repos/{OWNER}/{REPO}/releases/latest`. Em caso de ausência de internet ou indisponibilidade da API, a falha é tratada de forma silenciosa para não interromper o caixa.
 - **Diálogo Interativo de Atualização:** Se houver versão mais recente (`is_newer_version`), exibe modal com o changelog oficial e botões `[Atualizar Agora]` e `[Lembrar Mais Tarde]`.
 - **Substituição e Reinicialização sem Lock no Windows:**
+  - `baixar_arquivo` usa primeiro o link normal do GitHub. O armazenamento de origem é só reserva, para erro ou menos de 250 KB/s por 8 s: ele às vezes quase para (já levou 8 minutos para 20 MB). Se os dois forem lentos, repete sem exigir velocidade. O tamanho e o sha256 publicados são conferidos.
   - O binário/instalador é baixado em segundo plano com barra de progresso em tempo real em `%TEMP%`.
   - Logs detalhados são registrados em `point_lanches_update.log` e `point_lanches_installer.log`.
   - Dispara processo desanexado (`updater.bat`) com auto-elevação UAC (`runas`), encerra o executável atual, executa a atualização silenciosa com `/DIR` explícito, reinicia o sistema atualizado e apaga os arquivos temporários.

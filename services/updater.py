@@ -4,6 +4,7 @@
 import os
 import sys
 import re
+import hashlib
 import json
 import time
 import socket
@@ -93,21 +94,63 @@ def _get_github_token() -> str | None:
     return None
 
 
-class SmartRedirectHandler(urllib.request.HTTPRedirectHandler):
+class _RedirecionaParaArmazenamento(urllib.request.HTTPRedirectHandler):
     """
-    Handler de redirecionamento inteligente:
-    1. Remove o cabeçalho Authorization ao redirecionar para serviços de storage (AWS S3, Azure Blob)
-       para evitar rejeições de autenticação de terceiros.
-    2. Se o host for release-assets.githubusercontent.com (suscetível a erros 503 Backend unavailable
-       por falha de cache/Varnish do Fastly no Brasil), contorna apontando diretamente para o storage origin.
+    Caminho de reserva: troca o servidor rápido do GitHub (que já deu erro 503 no Brasil) pelo armazenamento de
+    origem. Ele é mais lento e às vezes quase para. O Authorization não segue para lá, porque seria recusado.
     """
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new_headers = dict(req.headers)
-        new_headers.pop('Authorization', None)
-        new_headers.pop('authorization', None)
-        if 'release-assets.githubusercontent.com' in newurl:
-            newurl = newurl.replace('release-assets.githubusercontent.com', 'releaseassetproduction.blob.core.windows.net')
-        return urllib.request.Request(newurl, headers=new_headers, origin_req_host=req.origin_req_host, unverifiable=True)
+        novos = {k: v for k, v in req.headers.items() if k.lower() != "authorization"}
+        newurl = newurl.replace("release-assets.githubusercontent.com", "releaseassetproduction.blob.core.windows.net")
+        return urllib.request.Request(newurl, headers=novos, origin_req_host=req.origin_req_host, unverifiable=True)
+
+
+# Abaixo disso por SEGUNDOS_PARA_AVALIAR, o download passa para o outro caminho
+VELOCIDADE_MINIMA = 250 * 1024
+SEGUNDOS_PARA_AVALIAR = 8
+
+
+class _DownloadLento(Exception):
+    pass
+
+
+def baixar_arquivo(url: str, destino: str, reserva: bool = False, exigir_velocidade: bool = True,
+                   tamanho: int = 0, sha256: str = "", progresso=None) -> int:
+    """
+    Baixa para 'destino' e devolve os bytes recebidos. Levanta erro se vier incompleto, diferente do sha256
+    publicado no GitHub ou, com exigir_velocidade, devagar demais.
+    """
+    manipuladores = [urllib.request.HTTPSHandler(context=_get_ssl_context())]
+    if reserva:
+        manipuladores.append(_RedirecionaParaArmazenamento)
+    req = urllib.request.Request(url, headers={"Accept": "application/octet-stream", "User-Agent": "PointLanches-Updater"})
+    baixado, resumo = 0, hashlib.sha256()
+
+    with urllib.request.build_opener(*manipuladores).open(req, timeout=15 if exigir_velocidade else 35) as resp, \
+            open(destino, "wb") as saida:
+        tamanho = tamanho or int(resp.headers.get("Content-Length", 0))
+        inicio, base = time.monotonic(), 0
+        while True:
+            # read1 devolve o que já chegou: numa conexão quase parada, read() esperaria o bloco inteiro
+            bloco = resp.read1(65536)
+            if not bloco:
+                break
+            saida.write(bloco)
+            resumo.update(bloco)
+            baixado += len(bloco)
+            if progresso:
+                progresso(baixado, tamanho)
+            passou = time.monotonic() - inicio
+            if passou >= SEGUNDOS_PARA_AVALIAR:
+                if exigir_velocidade and (baixado - base) / passou < VELOCIDADE_MINIMA:
+                    raise _DownloadLento(f"{(baixado - base) / passou / 1024:.0f} KB/s")
+                inicio, base = time.monotonic(), baixado
+
+    if not baixado or (tamanho and baixado != tamanho):
+        raise IOError(f"Arquivo recebido incompleto ({baixado}/{tamanho} bytes)")
+    if sha256 and resumo.hexdigest() != sha256:
+        raise IOError("Arquivo recebido diferente do publicado")
+    return baixado
 
 
 def _parse_version(v_str: str) -> tuple[int, ...]:
@@ -384,94 +427,52 @@ class UpdateDialog(ctk.CTkToplevel):
         _log_update(f"Arquivo temporario de download: {temp_file}")
         _log_update(f"Script batch do updater: {bat_script}")
 
-        # 3. Baixar arquivo via API oficial de assets com retry automático (3 tentativas)
-        token = _get_github_token()
-        asset_id = target_asset.get("id")
-        api_download_url = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/assets/{asset_id}" if asset_id else download_url
-
-        ssl_ctx = _get_ssl_context()
-        opener = urllib.request.build_opener(
-            urllib.request.HTTPSHandler(context=ssl_ctx),
-            SmartRedirectHandler
-        )
-
-        max_tentativas = 3
+        # 3. Baixar: caminho normal do GitHub e, se falhar ou ficar lento, o de reserva. Se os dois forem lentos,
+        # a internet é que é fraca: repete sem exigir velocidade
+        digest = target_asset.get("digest") or ""
+        sha256 = digest[7:].lower() if digest.startswith("sha256:") else ""
+        tentativas = [(False, True), (True, True), (False, False), (True, False)]
         sucesso = False
         ultimo_erro = None
         downloaded_bytes = 0
+        ultimo_pct = -1
 
-        for tentativa in range(1, max_tentativas + 1):
-            _log_update(f"Iniciando tentativa {tentativa}/{max_tentativas} de download via API: {api_download_url}")
+        def _progresso(baixado, total):
+            nonlocal ultimo_pct
+            pct = int(min(1.0, baixado / total) * 100) if total else 0
+            if pct == ultimo_pct:
+                return  # a tela só muda a cada 1%
+            ultimo_pct = pct
+            self.after(0, lambda: (
+                self._progress_bar.set(pct / 100),
+                self._progress_detail_lbl.configure(
+                    text=f"{pct}% ({baixado / (1024 * 1024):.1f} MB / {total / (1024 * 1024):.1f} MB)")
+            ))
+
+        for n, (reserva, exigir_velocidade) in enumerate(tentativas, 1):
+            caminho = "reserva" if reserva else "normal"
+            _log_update(f"Tentativa {n}/{len(tentativas)} pelo caminho {caminho}: {download_url}")
+            texto = f"Baixando {asset_name}..." if n == 1 else f"Tentando outro caminho ({n}/{len(tentativas)})..."
+            self.after(0, lambda tx=texto: self._download_status_lbl.configure(text=tx, text_color=COR_AZUL_POINT))
+            comeco = time.monotonic()
             try:
-                if tentativa > 1:
-                    self.after(0, lambda t=tentativa: self._download_status_lbl.configure(
-                        text=f"Tentando novamente ({t}/{max_tentativas})...",
-                        text_color=COR_AZUL_POINT
-                    ))
-                else:
-                    self.after(0, lambda: self._download_status_lbl.configure(
-                        text=f"Baixando {asset_name}...",
-                        text_color=COR_AZUL_POINT
-                    ))
-
-                headers = {
-                    "Accept": "application/octet-stream",
-                    "User-Agent": "PointLanches-Updater"
-                }
-                if token:
-                    headers["Authorization"] = f"token {token}"
-
-                # Na 1a e 2a tentativa prioriza o endpoint oficial da API de assets; na 3a tenta browser_download_url como alternativa
-                url_requisicao = api_download_url if (tentativa < 3 or not download_url) else download_url
-                req = urllib.request.Request(url_requisicao, headers=headers)
-
-                downloaded = 0
-                chunk_size = 65536  # 64 KB por bloco
-
-                with opener.open(req, timeout=35) as resp, open(temp_file, "wb") as out_file:
-                    cur_size = total_size
-                    if cur_size <= 0:
-                        cur_size = int(resp.headers.get("Content-Length", 0))
-
-                    while True:
-                        chunk = resp.read(chunk_size)
-                        if not chunk:
-                            break
-                        out_file.write(chunk)
-                        downloaded += len(chunk)
-
-                        if cur_size > 0:
-                            prog = min(1.0, downloaded / cur_size)
-                            mb_down = downloaded / (1024 * 1024)
-                            mb_total = cur_size / (1024 * 1024)
-                            percent = int(prog * 100)
-
-                            self.after(0, lambda p=prog, pct=percent, md=mb_down, mt=mb_total: (
-                                self._progress_bar.set(p),
-                                self._progress_detail_lbl.configure(text=f"{pct}% ({md:.1f} MB / {mt:.1f} MB)")
-                            ))
-
-                downloaded_bytes = os.path.getsize(temp_file) if os.path.isfile(temp_file) else 0
-                if downloaded_bytes > 0 and (cur_size <= 0 or downloaded_bytes >= cur_size * 0.95):
-                    _log_update(f"Download concluido com sucesso na tentativa {tentativa}! Tamanho no disco: {downloaded_bytes} bytes")
-                    sucesso = True
-                    break
-                else:
-                    raise IOError(f"Arquivo recebido incompleto ({downloaded_bytes}/{cur_size} bytes)")
-
+                downloaded_bytes = baixar_arquivo(download_url, temp_file, reserva, exigir_velocidade,
+                                                  total_size, sha256, _progresso)
+                _log_update(f"Download concluido: {downloaded_bytes} bytes em {time.monotonic() - comeco:.1f}s")
+                sucesso = True
+                break
             except Exception as exc:
                 ultimo_erro = exc
-                _log_update(f"Falha na tentativa {tentativa}/{max_tentativas}: {exc}")
-                if os.path.isfile(temp_file):
-                    try:
-                        os.remove(temp_file)
-                    except Exception:
-                        pass
-                if tentativa < max_tentativas:
-                    time.sleep(2)  # Intervalo de 2 segundos antes de tentar novamente
+                _log_update(f"Falha na tentativa {n}/{len(tentativas)}: {type(exc).__name__}: {exc}")
+                try:
+                    os.remove(temp_file)
+                except OSError:
+                    pass
+                if n < len(tentativas) and not isinstance(exc, _DownloadLento):
+                    time.sleep(1)
 
         if not sucesso:
-            _log_update(f"ERRO definitivo durante o download apos {max_tentativas} tentativas: {ultimo_erro}")
+            _log_update(f"ERRO definitivo durante o download apos {len(tentativas)} tentativas: {ultimo_erro}")
             self.after(0, lambda e=ultimo_erro: (
                 self._download_gif.stop() if hasattr(self, '_download_gif') else None,
                 self._download_status_lbl.configure(
