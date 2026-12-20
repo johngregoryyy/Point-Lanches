@@ -19,9 +19,9 @@ import customtkinter as ctk
 
 from version import __version__
 from config import (
+    COR_AZUL_POINT, COR_CAMPO, COR_CINZA_BARRA, COR_NEUTRO, COR_NEUTRO_HVR, COR_PRIMARIA,
+    COR_PRIMARIA_HVR, COR_TEXTO_SUAVE, COR_VERDE, COR_VERDE_HVR, COR_VERDE_TXT, COR_VERMELHO_TXT,
     GITHUB_OWNER, GITHUB_REPO, UPDATE_CHECK_TIMEOUT,
-    COR_PRIMARIA, COR_PRIMARIA_HVR, COR_VERDE, COR_VERDE_HVR,
-    COR_VERMELHO, COR_CINZA_BARRA, COR_TEXTO_SUAVE, COR_AZUL_POINT, COR_TEXTO
 )
 
 
@@ -134,7 +134,7 @@ class UpdateDialog(ctk.CTkToplevel):
 
     def __init__(self, parent, release_info: dict, **kwargs):
         super().__init__(parent, **kwargs)
-        self.title("🚀  Atualização Disponível – Point Lanches")
+        self.title("Atualização Disponível – Point Lanches")
         self._release = release_info
         self._tag = release_info.get("tag_name", "").lstrip("vV")
         self._body = release_info.get("body", "Melhorias de desempenho e correções gerais.")
@@ -157,20 +157,20 @@ class UpdateDialog(ctk.CTkToplevel):
 
     def _build_ui(self):
         # 1. Cabeçalho
-        header = ctk.CTkFrame(self, height=70, fg_color="#181818", corner_radius=0)
+        header = ctk.CTkFrame(self, height=70, fg_color=COR_CINZA_BARRA, corner_radius=0)
         header.pack(fill="x")
         header.pack_propagate(False)
 
         ctk.CTkLabel(
             header,
-            text="🚀  NOVA ATUALIZAÇÃO DISPONÍVEL!",
+            text="Nova atualização disponível",
             font=ctk.CTkFont(size=16, weight="bold"),
-            text_color=COR_VERDE
+            text_color=COR_VERDE_TXT
         ).pack(anchor="w", padx=20, pady=(12, 2))
 
         ctk.CTkLabel(
             header,
-            text=f"Versão Atual: v{__version__}    ➜    Nova Versão: v{self._tag}",
+            text=f"Versão Atual: v{__version__}  →  Nova Versão: v{self._tag}",
             font=ctk.CTkFont(size=12, weight="bold"),
             text_color=COR_AZUL_POINT
         ).pack(anchor="w", padx=20, pady=(0, 10))
@@ -193,7 +193,6 @@ class UpdateDialog(ctk.CTkToplevel):
         self._txt_notes = ctk.CTkTextbox(
             self._changelog_view,
             font=ctk.CTkFont(size=12),
-            fg_color=COR_CINZA_BARRA,
             corner_radius=8,
             wrap="word"
         )
@@ -203,7 +202,7 @@ class UpdateDialog(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             self._changelog_view,
-            text="💡 O download é rápido e o sistema será reiniciado automaticamente com a nova versão.",
+            text="O download é rápido e o sistema será reiniciado automaticamente com a nova versão.",
             font=ctk.CTkFont(size=11),
             text_color=COR_TEXTO_SUAVE,
             justify="left"
@@ -233,7 +232,7 @@ class UpdateDialog(ctk.CTkToplevel):
             self._download_view,
             height=20,
             corner_radius=10,
-            fg_color="#232323",
+            fg_color=COR_CAMPO,
             progress_color=COR_VERDE
         )
         self._progress_bar.pack(fill="x", padx=10, pady=(0, 12))
@@ -248,13 +247,13 @@ class UpdateDialog(ctk.CTkToplevel):
         self._progress_detail_lbl.pack(pady=(0, 20))
 
         # 3. Rodapé com Botões de Ação
-        self._footer = ctk.CTkFrame(self, height=56, fg_color="#181818", corner_radius=0)
+        self._footer = ctk.CTkFrame(self, height=56, fg_color=COR_CINZA_BARRA, corner_radius=0)
         self._footer.pack(fill="x", side="bottom")
         self._footer.pack_propagate(False)
 
         self._btn_atualizar = ctk.CTkButton(
             self._footer,
-            text="🚀  Atualizar Agora",
+            text="Atualizar agora",
             font=ctk.CTkFont(size=13, weight="bold"),
             fg_color=COR_VERDE,
             hover_color=COR_VERDE_HVR,
@@ -266,10 +265,10 @@ class UpdateDialog(ctk.CTkToplevel):
 
         self._btn_depois = ctk.CTkButton(
             self._footer,
-            text="Lembrar Mais Tarde",
+            text="Lembrar mais tarde",
             font=ctk.CTkFont(size=12),
-            fg_color="#334155",
-            hover_color="#475569",
+            fg_color=COR_NEUTRO,
+            hover_color=COR_NEUTRO_HVR,
             width=140, height=38,
             corner_radius=8,
             command=self.destroy
@@ -343,8 +342,8 @@ class UpdateDialog(ctk.CTkToplevel):
         if not target_asset:
             # Fallback: abrir página de releases no navegador caso o binário não esteja anexado
             self.after(0, lambda: self._download_status_lbl.configure(
-                text="⚠ Binário não encontrado na release. Abrindo no navegador...",
-                text_color=COR_VERMELHO
+                text="Binário não encontrado na release. Abrindo no navegador...",
+                text_color=COR_VERMELHO_TXT
             ))
             time.sleep(2)
             webbrowser.open(self._release.get("html_url", f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"))
@@ -476,8 +475,8 @@ class UpdateDialog(ctk.CTkToplevel):
             self.after(0, lambda e=ultimo_erro: (
                 self._download_gif.stop() if hasattr(self, '_download_gif') else None,
                 self._download_status_lbl.configure(
-                    text=f"❌ Erro ao baixar atualização: {str(e)[:45]}",
-                    text_color=COR_VERMELHO
+                    text=f"Erro ao baixar atualização: {str(e)[:45]}",
+                    text_color=COR_VERMELHO_TXT
                 ),
                 self._btn_depois.configure(state="normal", text="Fechar")
             ))
@@ -488,8 +487,8 @@ class UpdateDialog(ctk.CTkToplevel):
             self._progress_bar.set(1.0),
             self._progress_detail_lbl.configure(text=f"100% ({downloaded_bytes / (1024*1024):.1f} MB)"),
             self._download_status_lbl.configure(
-                text="✅ Download concluído! Reiniciando sistema...",
-                text_color=COR_VERDE
+                text="Download concluído! Reiniciando sistema...",
+                text_color=COR_VERDE_TXT
             )
         ))
         time.sleep(1)
@@ -601,14 +600,14 @@ exit
                 _log_update(f"FALHA ao disparar updater: {e}")
                 self.after(0, lambda err=e: self._download_status_lbl.configure(
                     text=f"Falha ao iniciar updater: {err}",
-                    text_color=COR_VERMELHO
+                    text_color=COR_VERMELHO_TXT
                 ))
         else:
             # Em modo dev: avisa que baixou e deixa o arquivo salvo para inspeção
             _log_update(f"[Modo Dev] Atualizacao baixada em: {temp_file}")
             self.after(0, lambda: self._download_status_lbl.configure(
                 text="[Modo Dev] Atualização baixada em:\n" + temp_file,
-                text_color=COR_VERDE
+                text_color=COR_VERDE_TXT
             ))
             self.after(0, lambda: self._btn_depois.configure(state="normal", text="Concluir"))
 
@@ -651,7 +650,7 @@ def check_for_updates(parent_window, owner: str = GITHUB_OWNER, repo: str = GITH
     release = fetch_latest_release(owner=owner, repo=repo)
     if not release:
         if not silent_if_uptodate:
-            _mostrar_aviso(parent_window, "Verificação de Versão", "Não foi possível conectar ao servidor de atualizações.\nVerifique sua conexão com a internet.", icone="⚠️")
+            _mostrar_aviso(parent_window, "Verificação de Versão", "Não foi possível conectar ao servidor de atualizações.\nVerifique sua conexão com a internet.", nome_icone="aviso")
         return
 
     tag_remota = release.get("tag_name", "").lstrip("vV")
@@ -660,7 +659,7 @@ def check_for_updates(parent_window, owner: str = GITHUB_OWNER, repo: str = GITH
         parent_window.after(0, lambda: UpdateDialog(parent_window, release))
     else:
         if not silent_if_uptodate:
-            _mostrar_aviso(parent_window, "Sistema Atualizado", f"Você já está utilizando a versão mais recente do Point Lanches (v{__version__}).", icone="✅")
+            _mostrar_aviso(parent_window, "Sistema Atualizado", f"Você já está utilizando a versão mais recente do Point Lanches (v{__version__}).", nome_icone="ok")
 
 
 def check_updates_background(parent_window, owner: str = GITHUB_OWNER, repo: str = GITHUB_REPO):
@@ -675,8 +674,9 @@ def check_updates_background(parent_window, owner: str = GITHUB_OWNER, repo: str
     ).start()
 
 
-def _mostrar_aviso(parent, titulo: str, msg: str, icone: str = "ℹ️"):
+def _mostrar_aviso(parent, titulo: str, msg: str, nome_icone: str = "info"):
     """Exibe um diálogo informativo compacto do CustomTkinter."""
+    from ui.tema import icone
     win = ctk.CTkToplevel(parent)
     win.title(titulo)
     win.geometry("420x220")
@@ -688,7 +688,7 @@ def _mostrar_aviso(parent, titulo: str, msg: str, icone: str = "ℹ️"):
     py = parent.winfo_rooty() + (parent.winfo_height() - 220) // 2
     win.geometry(f"+{max(0, px)}+{max(0, py)}")
 
-    ctk.CTkLabel(win, text=icone, font=ctk.CTkFont(size=40)).pack(pady=(16, 2))
+    ctk.CTkLabel(win, text="", image=icone(nome_icone, 38, COR_AZUL_POINT)).pack(pady=(20, 4))
     ctk.CTkLabel(win, text=titulo, font=ctk.CTkFont(size=14, weight="bold")).pack(pady=(2, 6))
     ctk.CTkLabel(win, text=msg, font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE, wraplength=380, justify="center").pack(padx=20, pady=(0, 14))
 

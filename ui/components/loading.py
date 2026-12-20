@@ -8,8 +8,7 @@ from PIL import Image, ImageSequence
 import customtkinter as ctk
 
 from config import (
-    COR_FUNDO, COR_CINZA_BARRA, COR_TEXTO, COR_TEXTO_SUAVE,
-    COR_AZUL_POINT, COR_SECUNDARIA, COR_PRIMARIA
+    COR_AZUL_POINT, COR_BORDA, COR_CINZA_BARRA, COR_FUNDO, COR_TEXTO, COR_TEXTO_SUAVE,
 )
 
 
@@ -57,9 +56,8 @@ class AnimatedGif(ctk.CTkFrame):
         self._label = ctk.CTkLabel(self, text="", fg_color="transparent")
         self._label.pack(expand=True, fill="both")
 
-        self._load_frames()
-
-        if autoplay and self._frames:
+        # Os quadros só são lidos quando a animação aparece: abrir janelas fica mais rápido
+        if autoplay:
             self.start()
 
     def _load_frames(self):
@@ -106,6 +104,8 @@ class AnimatedGif(ctk.CTkFrame):
 
     def start(self):
         """Inicia a animação."""
+        if not self._frames:
+            self._load_frames()
         if self._is_running or not self._frames:
             return
         self._is_running = True
@@ -163,7 +163,7 @@ class LoadingOverlay(ctk.CTkFrame):
             fg_color=COR_CINZA_BARRA,
             corner_radius=12,
             border_width=1,
-            border_color=COR_SECUNDARIA
+            border_color=COR_BORDA
         )
         card.place(relx=0.5, rely=0.5, anchor="center")
 
@@ -250,22 +250,22 @@ class SplashScreen(ctk.CTkToplevel):
             self,
             fg_color=COR_CINZA_BARRA,
             corner_radius=12,
-            border_width=2,
-            border_color=COR_SECUNDARIA
+            border_width=1,
+            border_color=COR_BORDA
         )
         card.pack(fill="both", expand=True, padx=4, pady=4)
 
         # Cabeçalho
         ctk.CTkLabel(
             card,
-            text="🍔  POINT LANCHES",
-            font=ctk.CTkFont(size=17, weight="bold"),
+            text="Point Lanches",
+            font=ctk.CTkFont(size=22, weight="bold"),
             text_color=COR_AZUL_POINT
         ).pack(pady=(16, 2))
 
         ctk.CTkLabel(
             card,
-            text="Sistema Comercial PDV & Tele-Entrega",
+            text="Pedidos de balcão e tele-entrega",
             font=ctk.CTkFont(size=11),
             text_color=COR_TEXTO_SUAVE
         ).pack(pady=(0, 10))

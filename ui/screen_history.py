@@ -1,15 +1,18 @@
 # ui/screen_history.py - Histórico de Pedidos e Reimpressão
 # =============================================================================
 
+import textwrap
+
 import customtkinter as ctk
-from database.db import listar_pedidos, get_pedido_com_itens, get_config, excluir_pedido
-from printer.ticket_formatter import formatar_ticket
+from database.db import listar_pedidos, get_pedido_com_itens, excluir_pedido
+from printer.ticket_formatter import formatar_ticket, pedido_do_banco_para_ticket
 from printer.escpos_printer import imprimir_ticket, show_printer_error_popup
 from ui.components.widgets import habilitar_feedback_clique
+from ui.components.grade import GradeCartoes
+from ui.tema import icone, titulo_secao
 from config import (
-    COR_PRIMARIA, COR_PRIMARIA_HVR, COR_VERDE, COR_VERDE_HVR,
-    COR_VERMELHO, COR_VERMELHO_HVR,
-    COR_CINZA_BARRA, COR_TEXTO_SUAVE, PRINTER_IP_DEFAULT
+    COR_AZUL_POINT, COR_CAMPO, COR_CINZA_BARRA, COR_NEUTRO, COR_NEUTRO_HVR, COR_TEXTO,
+    COR_TEXTO_SUAVE, COR_VERDE, COR_VERDE_HVR, COR_VERMELHO, COR_VERMELHO_HVR, COR_VERMELHO_TXT,
 )
 
 
@@ -36,7 +39,7 @@ class ScreenHistory(ctk.CTkToplevel):
 
     def __init__(self, parent, **kwargs):
         super().__init__(parent, **kwargs)
-        self.title("📋  Histórico de Pedidos Realizados")
+        self.title("Histórico de Pedidos Realizados")
 
         self.update_idletasks()
         sw = self.winfo_screenwidth()
@@ -59,42 +62,55 @@ class ScreenHistory(ctk.CTkToplevel):
 
         self._pedido_selecionado = None
         self._itens_selecionados = []
-        self._botoes_pedidos: dict[int, ctk.CTkButton] = {}
 
         self._build_ui()
         self._carregar_pedidos()
 
     def _build_ui(self):
         # Topbar
-        top = ctk.CTkFrame(self, height=48, fg_color="#1E1E1E", corner_radius=0)
+        top = ctk.CTkFrame(self, height=48, fg_color=COR_CINZA_BARRA, corner_radius=0)
         top.pack(fill="x")
         top.pack_propagate(False)
 
         ctk.CTkLabel(
-            top, text="📋  HISTÓRICO DE PEDIDOS REALIZADOS",
+            top, text="  Histórico de pedidos", image=icone("historico", 18, COR_AZUL_POINT), compound="left",
             font=ctk.CTkFont(size=16, weight="bold"),
-            text_color=COR_PRIMARIA
+            text_color=COR_TEXTO
         ).pack(side="left", padx=16)
 
         def _on_atualizar_click():
-            self._carregar_pedidos()
+            self._btn_atualizar.configure(state="disabled", text="Atualizando...")
             import threading
+
             def _bg_sync():
+                ok = False
                 try:
                     from services.supabase_sync import sincronizar_pedidos_com_supabase
-                    if sincronizar_pedidos_com_supabase(timeout=5):
-                        self.after(0, self._carregar_pedidos)
-                except Exception:
-                    pass
+                    ok = sincronizar_pedidos_com_supabase(timeout=5)
+                finally:
+                    try:
+                        self.after(0, lambda: _terminar(ok))
+                    except Exception:
+                        pass  # O app foi fechado
+
             threading.Thread(target=_bg_sync, daemon=True).start()
 
-        ctk.CTkButton(
-            top, text="🔄  Atualizar Lista", width=140, height=34,
+        def _terminar(ok):
+            if not self.winfo_exists():
+                return  # A janela foi fechada antes de a nuvem responder
+            self._carregar_pedidos()
+            self._btn_atualizar.configure(state="normal", text="Atualizar lista" if ok else "Não sincronizou")
+            if not ok:
+                self.after(4000, lambda: self._btn_atualizar.configure(text="Atualizar lista") if self.winfo_exists() else None)
+
+        self._btn_atualizar = ctk.CTkButton(
+            top, text="Atualizar lista", image=icone("atualizar", 15), width=140, height=34,
             font=ctk.CTkFont(size=13, weight="bold"),
-            fg_color="#333", hover_color="#444",
+            fg_color=COR_NEUTRO, hover_color=COR_NEUTRO_HVR,
             corner_radius=8,
             command=_on_atualizar_click
-        ).pack(side="right", padx=16)
+        )
+        self._btn_atualizar.pack(side="right", padx=16)
 
         # Corpo dividido em Lista (esquerda) e Detalhes/Extrato (direita)
         body = ctk.CTkFrame(self, fg_color="transparent")
@@ -106,23 +122,14 @@ class ScreenHistory(ctk.CTkToplevel):
         # ── Coluna Esquerda: Lista de Pedidos ──
         left = ctk.CTkFrame(body, fg_color=COR_CINZA_BARRA, corner_radius=10)
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-        left.rowconfigure(1, weight=1)
         left.columnconfigure(0, weight=1)
 
-        header = ctk.CTkFrame(left, fg_color="#1E1E1E", height=38, corner_radius=0)
-        header.grid(row=0, column=0, sticky="ew")
-        header.pack_propagate(False)
-
-        ctk.CTkLabel(
-            header,
-            text="PEDIDO   │   DATA / HORA   │   CLIENTE   │   VALOR TOTAL",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=COR_TEXTO_SUAVE
-        ).pack(side="left", padx=14, pady=8)
-
-        self._pedidos_scroll = ctk.CTkScrollableFrame(left, fg_color="transparent")
-        self._pedidos_scroll.grid(row=1, column=0, sticky="nsew", padx=6, pady=6)
-        self._pedidos_scroll.columnconfigure(0, weight=1)
+        left.rowconfigure(0, weight=1)
+        self._grade = GradeCartoes(
+            left, ao_clicar=lambda item: self._selecionar_pedido(item["chave"]), colunas=1, altura=54, espaco=6,
+            tam_titulo=14, tam_sub=12, cor_sub=COR_TEXTO_SUAVE, cor_fundo=COR_CINZA_BARRA,
+            texto_vazio="Nenhum pedido registrado ainda.")
+        self._grade.grid(row=0, column=0, sticky="nsew", padx=(12, 4), pady=12)
 
         # ── Coluna Direita: Detalhes e Reimpressão ──
         right = ctk.CTkFrame(body, fg_color=COR_CINZA_BARRA, corner_radius=10)
@@ -130,15 +137,11 @@ class ScreenHistory(ctk.CTkToplevel):
         right.rowconfigure(1, weight=1)
         right.columnconfigure(0, weight=1)
 
-        ctk.CTkLabel(
-            right, text="EXTRATO DO PEDIDO SELECIONADO",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=COR_TEXTO_SUAVE
-        ).grid(row=0, column=0, sticky="w", padx=14, pady=(12, 6))
+        titulo_secao(right, "Extrato do pedido", "pedido").grid(row=0, column=0, sticky="w", padx=14, pady=(12, 6))
 
         self._detalhe_text = ctk.CTkTextbox(
-            right, font=ctk.CTkFont(family="Consolas", size=12),
-            wrap="none", corner_radius=8, fg_color="#181818"
+            right, font=ctk.CTkFont(family="Consolas", size=13),
+            wrap="none", corner_radius=8, fg_color=COR_CAMPO
         )
         self._detalhe_text.grid(row=1, column=0, sticky="nsew", padx=14, pady=4)
         self._detalhe_text.configure(state="disabled")
@@ -150,18 +153,18 @@ class ScreenHistory(ctk.CTkToplevel):
         bot_right.columnconfigure(1, weight=2)
 
         self._btn_excluir = ctk.CTkButton(
-            bot_right, text="🗑️  Excluir Pedido",
+            bot_right, text="Excluir", image=icone("lixeira", 16),
             height=46, font=ctk.CTkFont(size=13, weight="bold"),
-            fg_color=COR_VERMELHO, hover_color=COR_VERMELHO_HVR,
+            fg_color=COR_NEUTRO, hover_color=COR_VERMELHO,
             corner_radius=10,
             state="disabled",
             command=self._confirmar_exclusao
         )
         self._btn_excluir.grid(row=0, column=0, padx=(0, 6), sticky="ew")
-        habilitar_feedback_clique(self._btn_excluir, cor_flash="#991B1B", debounce_ms=250)
+        habilitar_feedback_clique(self._btn_excluir, cor_flash=COR_NEUTRO_HVR, debounce_ms=250)
 
         self._btn_reimprimir = ctk.CTkButton(
-            bot_right, text="🖨  REIMPRIMIR (ELGIN i8)",
+            bot_right, text="Reimprimir", image=icone("impressora", 17),
             height=46, font=ctk.CTkFont(size=13, weight="bold"),
             fg_color=COR_VERDE, hover_color=COR_VERDE_HVR,
             corner_radius=10,
@@ -172,17 +175,9 @@ class ScreenHistory(ctk.CTkToplevel):
         habilitar_feedback_clique(self._btn_reimprimir, cor_flash=COR_VERDE_HVR, debounce_ms=300)
 
     def _carregar_pedidos(self):
-        for w in self._pedidos_scroll.winfo_children():
-            w.destroy()
-
-        self._botoes_pedidos.clear()
         pedidos = listar_pedidos(limit=100)
-
         if not pedidos:
-            ctk.CTkLabel(
-                self._pedidos_scroll, text="Nenhum pedido registrado ainda.",
-                font=ctk.CTkFont(size=13), text_color=COR_TEXTO_SUAVE
-            ).pack(pady=30)
+            self._grade.mostrar([])
             self._detalhe_text.configure(state="normal")
             self._detalhe_text.delete("1.0", "end")
             self._detalhe_text.configure(state="disabled")
@@ -190,42 +185,20 @@ class ScreenHistory(ctk.CTkToplevel):
             self._btn_reimprimir.configure(state="disabled")
             return
 
-        for i, ped in enumerate(pedidos):
-            ped_id = ped["id"]
-            num_val = ped.get("numero") or ped_id
-            num_str = f"#{num_val:03d}"
-            data_str = _formatar_data_hora(ped.get("criado_em", ""))
-
-            nome_cli = (ped.get("cliente_nome") or "").strip()
-            if not nome_cli:
-                nome_cli = "Balcão / Tele"
-            elif len(nome_cli) > 16:
-                nome_cli = nome_cli[:14] + ".."
-
-            total_val = ped.get("total", 0)
-            total_str = f"R$ {total_val:.2f}".replace(".", ",")
-
-            # Formato alinhado e padronizado: #002 | 18/10 15:37 | João | R$ 36,00
-            btn_label = f"{num_str:<5} │ {data_str:<11} │ {nome_cli:<16} │ {total_str:>9}"
-
-            btn = ctk.CTkButton(
-                self._pedidos_scroll,
-                text=btn_label,
-                font=ctk.CTkFont(family="Consolas", size=13, weight="bold"),
-                anchor="w",
-                fg_color="#272727",
-                hover_color="#3A3A3A",
-                corner_radius=6,
-                height=42,
-                command=lambda pid=ped_id: self._selecionar_pedido(pid)
-            )
-            btn.pack(fill="x", pady=2, padx=2)
-            habilitar_feedback_clique(btn, cor_flash="#38BDF8", debounce_ms=100)
-            self._botoes_pedidos[ped_id] = btn
+        itens = []
+        for ped in pedidos:
+            numero = ped.get("numero") or ped["id"]
+            cliente = (ped.get("cliente_nome") or "").strip() or "Balcão / Tele"
+            data = _formatar_data_hora(ped.get("criado_em", ""))
+            itens.append({
+                "chave": ped["id"], "titulo": f"#{numero:03d}  {cliente}",
+                "sub": f"{data}  ·  {ped.get('forma_pgto') or 'Pagamento não definido'}",
+                "direita": f"R$ {ped.get('total', 0):.2f}".replace(".", ","),
+            })
+        self._grade.mostrar([(None, itens)])
 
         # Selecionar o primeiro da lista automaticamente
-        if pedidos:
-            self._selecionar_pedido(pedidos[0]["id"])
+        self._selecionar_pedido(pedidos[0]["id"])
 
     def _selecionar_pedido(self, pedido_id: int):
         pedido, itens = get_pedido_com_itens(pedido_id)
@@ -237,60 +210,48 @@ class ScreenHistory(ctk.CTkToplevel):
         self._btn_excluir.configure(state="normal")
         self._btn_reimprimir.configure(state="normal")
 
-        # Destacar botão selecionado
-        for pid, b in self._botoes_pedidos.items():
-            if pid == pedido_id:
-                b.configure(fg_color=COR_PRIMARIA, hover_color=COR_PRIMARIA_HVR)
-            else:
-                b.configure(fg_color="#272727", hover_color="#3A3A3A")
+        self._grade.selecionar(pedido_id)
 
         # Montar texto legível no extrato
         num = pedido.get("numero") or pedido.get("id")
-        linhas = []
-        linhas.append("=" * 42)
-        linhas.append(f"     POINT LANCHES - EXTRATO #{num:03d}")
-        linhas.append(f"     Data: {pedido.get('criado_em', '')}")
-        linhas.append("=" * 42)
-        linhas.append(f"CLIENTE: {pedido.get('cliente_nome') or 'NÃO INFORMADO'}")
-        linhas.append(f"FONE:    {pedido.get('cliente_fone') or '—'}")
+        larg = 40
 
-        rua = pedido.get("endereco_rua", "")
-        num_end = pedido.get("endereco_num", "")
-        comp = pedido.get("endereco_comp", "")
-        end_completo = rua
-        if num_end:
-            end_completo += f", {num_end}"
-        if comp:
-            end_completo += f" - {comp}"
+        def valor(rotulo, v):
+            return f"{rotulo:<{larg - 12}}{f'R$ {v:.2f}'.replace('.', ','):>12}"
+
+        linhas = [f"PEDIDO #{num:03d}   {_formatar_data_hora(pedido.get('criado_em'))}", "─" * larg]
+        linhas.append(f"Cliente:  {pedido.get('cliente_nome') or 'Não informado'}")
+        linhas.append(f"Telefone: {pedido.get('cliente_fone') or '—'}")
+
+        end_completo = pedido.get("endereco_rua") or ""
+        if pedido.get("endereco_num"):
+            end_completo += f", {pedido['endereco_num']}"
+        if pedido.get("endereco_comp"):
+            end_completo += f" - {pedido['endereco_comp']}"
         if end_completo.strip():
-            linhas.append(f"END:     {end_completo}")
+            linhas.append(f"Endereço: {end_completo}")
         if pedido.get("endereco_bairro"):
-            linhas.append(f"BAIRRO:  {pedido.get('endereco_bairro')} - Dois Irmãos")
+            linhas.append(f"Bairro:   {pedido['endereco_bairro']}")
         if pedido.get("endereco_ref"):
-            linhas.append(f"REF:     {pedido.get('endereco_ref')}")
-        linhas.append("-" * 42)
-        linhas.append("QTD  ITEM                              VALOR")
-        linhas.append("-" * 42)
+            linhas.append(f"Ref.:     {pedido['endereco_ref']}")
+        linhas.append("─" * larg)
 
         for item in itens:
             q = item.get("quantidade", 1)
-            p = item.get("preco_unit", 0)
-            tot_i = q * p
-            linhas.append(f"{q}x  {item.get('nome', '')[:28]:<28} R$ {tot_i:>6.2f}")
+            linhas.append(valor(f"{q}x {item.get('nome', '')}"[:larg - 13], q * item.get("preco_unit", 0)))
             if item.get("observacao"):
-                linhas.append(f"    ↳ Obs: {item['observacao']}")
+                linhas += textwrap.wrap(item["observacao"], larg - 3, initial_indent="   ", subsequent_indent="   ")
 
-        linhas.append("-" * 42)
-        linhas.append(f"Subtotal:                  R$ {pedido.get('subtotal', 0):>8.2f}")
-        linhas.append(f"Taxa Entrega:              R$ {pedido.get('taxa_entrega', 0):>8.2f}")
-        linhas.append(f"TOTAL GERAL:               R$ {pedido.get('total', 0):>8.2f}")
-        linhas.append("-" * 42)
-        linhas.append(f"PAGAMENTO: {pedido.get('forma_pgto', '—')}")
-        if pedido.get("valor_pago", 0) > 0:
-            linhas.append(f"Valor Pago:                R$ {pedido.get('valor_pago', 0):>8.2f}")
-        if pedido.get("troco", 0) > 0:
-            linhas.append(f"TROCO:                     R$ {pedido.get('troco', 0):>8.2f}")
-        linhas.append("=" * 42)
+        linhas.append("─" * larg)
+        linhas.append(valor("Subtotal", pedido.get("subtotal") or 0))
+        linhas.append(valor("Taxa de entrega", pedido.get("taxa_entrega") or 0))
+        linhas.append(valor("TOTAL", pedido.get("total") or 0))
+        linhas.append("─" * larg)
+        linhas.append(f"PAGAMENTO: {pedido.get('forma_pgto') or 'NÃO DEFINIDA'}")
+        if (pedido.get("valor_pago") or 0) > 0:
+            linhas.append(valor("Valor pago", pedido["valor_pago"]))
+        if (pedido.get("troco") or 0) > 0:
+            linhas.append(valor("Troco", pedido["troco"]))
 
         texto_final = "\n".join(linhas)
 
@@ -321,18 +282,18 @@ class ScreenHistory(ctk.CTkToplevel):
         modal.geometry(f"+{max(0, px)}+{max(0, py)}")
 
         ctk.CTkLabel(
-            modal, text="⚠️", font=ctk.CTkFont(size=40)
+            modal, text="", image=icone("lixeira", 38, COR_VERMELHO_TXT)
         ).pack(pady=(16, 2))
 
         ctk.CTkLabel(
             modal,
-            text=f"Tem certeza que deseja excluir o Pedido #{num:03d}?",
+            text=f"Excluir o pedido #{num:03d}?",
             font=ctk.CTkFont(size=14, weight="bold")
         ).pack(pady=(2, 4))
 
         ctk.CTkLabel(
             modal,
-            text=f"Cliente: {nome_cli}  •  Total: R$ {total:.2f}\nEsta ação não poderá ser desfeita.",
+            text=f"Cliente: {nome_cli}  •  Total: R$ {total:.2f}\nEsta ação não poderá ser desfeita.".replace(".", ",", 1),
             font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE, justify="center"
         ).pack(pady=(0, 16))
 
@@ -365,12 +326,12 @@ class ScreenHistory(ctk.CTkToplevel):
         ctk.CTkButton(
             btn_box, text="Cancelar", height=38,
             font=ctk.CTkFont(size=13),
-            fg_color="#3A3A3A", hover_color="#4A4A4A",
+            fg_color=COR_NEUTRO, hover_color=COR_NEUTRO_HVR,
             corner_radius=8, command=cancelar
         ).grid(row=0, column=0, padx=(0, 6), sticky="ew")
 
         ctk.CTkButton(
-            btn_box, text="🗑️  Sim, Excluir", height=38,
+            btn_box, text="Sim, Excluir", image=icone("lixeira", 15), height=38,
             font=ctk.CTkFont(size=13, weight="bold"),
             fg_color=COR_VERMELHO, hover_color=COR_VERMELHO_HVR,
             corner_radius=8, command=executar
@@ -381,41 +342,23 @@ class ScreenHistory(ctk.CTkToplevel):
             return
 
         p = self._pedido_selecionado
-        # Normalizar chaves para o formatador
-        pedido_fmt = {
-            "cliente_nome": p.get("cliente_nome", ""),
-            "cliente_fone": p.get("cliente_fone", ""),
-            "rua":          p.get("endereco_rua", ""),
-            "numero":       p.get("endereco_num", ""),
-            "complemento":  p.get("endereco_comp", ""),
-            "bairro":       p.get("endereco_bairro", ""),
-            "referencia":   p.get("endereco_ref", ""),
-            "subtotal":     p.get("subtotal", 0),
-            "taxa_entrega": p.get("taxa_entrega", 0),
-            "total":        p.get("total", 0),
-            "forma_pgto":   p.get("forma_pgto", ""),
-            "valor_pago":   p.get("valor_pago", 0),
-            "troco":        p.get("troco", 0),
-        }
         numero = p.get("numero") or p.get("id")
+        ticket_bytes = formatar_ticket(pedido_do_banco_para_ticket(p), self._itens_selecionados, numero)
 
-        ticket_bytes = formatar_ticket(pedido_fmt, self._itens_selecionados, numero)
-        ip = get_config("printer_ip", PRINTER_IP_DEFAULT)
-
-        self._btn_reimprimir.configure(state="disabled", text="⏳  Reimprimindo...")
+        self._btn_reimprimir.configure(state="disabled", text="Reimprimindo...")
 
         def on_success():
             self.after(0, lambda: self._btn_reimprimir.configure(
-                state="normal", text="✔  Reimpresso com Sucesso!"
+                state="normal", text="Reimpresso!"
             ))
             self.after(2000, lambda: self._btn_reimprimir.configure(
-                text="🖨  REIMPRIMIR PEDIDO (ELGIN i8)"
+                text="Reimprimir"
             ))
 
         def on_error(msg):
             self.after(0, lambda: self._btn_reimprimir.configure(
-                state="normal", text="🖨  REIMPRIMIR PEDIDO (ELGIN i8)"
+                state="normal", text="Reimprimir"
             ))
-            show_printer_error_popup(self, msg, retry_callback=self._reimprimir_pedido)
+            self.after(0, lambda: show_printer_error_popup(self, msg, retry_callback=self._reimprimir_pedido))
 
         imprimir_ticket(ticket_bytes, on_success=on_success, on_error=on_error)

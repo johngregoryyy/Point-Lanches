@@ -6,12 +6,13 @@ from database.db import (
     registrar_callback_ruas_modificadas, desregistrar_callback_ruas_modificadas,
     obter_historico_endereco
 )
-from ui.components.widgets import TopBar, ChipButton, habilitar_feedback_clique
+from ui.components.grade import GradeCartoes
+from ui.components.widgets import TopBar, ChipButton, habilitar_feedback_clique, linha_valor
+from ui.tema import divisor, icone, titulo_secao
 from config import (
-    COR_PRIMARIA, COR_PRIMARIA_HVR, COR_VERDE, COR_VERDE_HVR,
-    COR_CINZA_BARRA, COR_FUNDO, COR_TEXTO, COR_TEXTO_SUAVE,
-    COR_AZUL_POINT,
-    RUAS_DOIS_IRMAOS, BAIRROS_DOIS_IRMAOS, TAXAS_RAPIDAS
+    BAIRROS_DOIS_IRMAOS, COR_AZUL_POINT, COR_CINZA_BARRA, COR_FUNDO, COR_NEUTRO, COR_NEUTRO_HVR,
+    COR_TEXTO_SUAVE, COR_VERDE, COR_VERDE_HVR, RUAS_DOIS_IRMAOS, TAXAS_RAPIDAS,
+    COR_DESTAQUE,
 )
 
 # ── Gerador Dinâmico de Acrônimos e Siglas de Ruas ─────────────────────────────
@@ -95,7 +96,7 @@ class ScreenDelivery(ctk.CTkFrame):
     """
 
     def __init__(self, master, state: dict, on_next, on_back, on_admin,
-                 on_historico=None, on_balanco=None, on_despesas=None, on_kds=None, on_whatsapp=None, **kwargs):
+                 on_historico=None, on_balanco=None, on_despesas=None, **kwargs):
         super().__init__(master, fg_color=COR_FUNDO, **kwargs)
         self._state        = state
         self._on_next      = on_next
@@ -103,18 +104,19 @@ class ScreenDelivery(ctk.CTkFrame):
         self._on_historico = on_historico
         self._on_balanco   = on_balanco
         self._on_despesas  = on_despesas
-        self._on_kds       = on_kds
-        self._on_whatsapp  = on_whatsapp
 
         self._taxa_var     = ctk.StringVar(value="0")
         self._bairro_sel   = ctk.StringVar()
         self._rua_var      = ctk.StringVar()
         self._busca_rua    = ctk.StringVar()
 
-        self._rua_botoes: list[tuple[str, ctk.CTkButton]] = []
         self._debounce_id = None
         self._hist_debounce_id = None
+        self._endereco_consultado = None  # último (rua, número) pesquisado
+        self._avisando = False            # o texto abaixo da taxa é um aviso de campo faltando
+        self._taxa_auto = False           # taxa na tela veio do histórico, não do operador
         self._taxa_chips: list[ChipButton] = []
+        self._taxas_exibidas = None       # opções de taxa já desenhadas
         self._bairro_chips: list[ChipButton] = []
 
         self._ruas_todas: list[str] = []
@@ -146,226 +148,146 @@ class ScreenDelivery(ctk.CTkFrame):
         TopBar(
             self, "Entrega",
             on_admin=on_admin,
-            on_kds=self._on_kds,
             on_balanco=self._on_balanco,
             on_despesas=self._on_despesas,
             on_historico=self._on_historico,
-            on_whatsapp=self._on_whatsapp
         ).pack(fill="x")
 
-        # Layout com 2 colunas principais (Scrollable)
-        scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=12, pady=6)
-        scroll.columnconfigure(0, weight=6)
-        scroll.columnconfigure(1, weight=4)
+        body = ctk.CTkFrame(self, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=12, pady=12)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
 
-        # ── Coluna Esquerda: Cliente e Ruas (Multi-Grid) ──
-        left = ctk.CTkFrame(scroll, fg_color=COR_CINZA_BARRA, corner_radius=12)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=2)
+        # ── Coluna Esquerda: Cliente e Endereço ──
+        left = ctk.CTkFrame(body, fg_color=COR_CINZA_BARRA)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         left.columnconfigure(0, weight=1)
-
-        self._secao(left, "👤  DADOS DO CLIENTE", row=0)
-
-        # Linha Nome + Telefone lado a lado
-        cli_frame = ctk.CTkFrame(left, fg_color="transparent")
-        cli_frame.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 8))
-        cli_frame.columnconfigure(0, weight=3)
-        cli_frame.columnconfigure(1, weight=2)
+        left.rowconfigure(4, weight=1)  # a lista de ruas ocupa a altura que sobrar
 
         self._nome_var = ctk.StringVar()
         self._fone_var = ctk.StringVar()
-
-        f_nome = ctk.CTkFrame(cli_frame, fg_color="transparent")
-        f_nome.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        ctk.CTkLabel(f_nome, text="Nome do Cliente", font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE).pack(anchor="w")
-        ctk.CTkEntry(f_nome, textvariable=self._nome_var, placeholder_text="Nome do cliente", height=34, font=ctk.CTkFont(size=13)).pack(fill="x", pady=(2, 0))
-
-        f_fone = ctk.CTkFrame(cli_frame, fg_color="transparent")
-        f_fone.grid(row=0, column=1, sticky="ew", padx=(4, 0))
-        ctk.CTkLabel(f_fone, text="Telefone / WhatsApp", font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE).pack(anchor="w")
-        ctk.CTkEntry(f_fone, textvariable=self._fone_var, placeholder_text="(51) 99999-9999", height=34, font=ctk.CTkFont(size=13)).pack(fill="x", pady=(2, 0))
-
-        # ── Endereço: Seleção de Rua em Multi-Grid ──
-        self._secao(left, "📍  SELEÇÃO DE RUA (CLIQUE OU BUSQUE)", row=2)
-
-        # Campo de busca e visualização da rua selecionada
-        busca_box = ctk.CTkFrame(left, fg_color="#1F1F1F", corner_radius=8)
-        busca_box.grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 4))
-        busca_box.columnconfigure(1, weight=1)
-
-        ctk.CTkLabel(busca_box, text="🔍  Rua Selecionada:", font=ctk.CTkFont(size=12, weight="bold"), text_color=COR_PRIMARIA).grid(row=0, column=0, padx=8, pady=6)
-        self._entry_rua = ctk.CTkEntry(
-            busca_box, textvariable=self._rua_var,
-            placeholder_text="Clique na rua abaixo ou digite aqui para buscar...",
-            height=34, font=ctk.CTkFont(size=13)
-        )
-        self._entry_rua.grid(row=0, column=1, sticky="ew", padx=(0, 8), pady=4)
-        self._rua_var.trace_add("write", self._filtrar_grid_ruas)
-
-        # Container Multi-Grid de Ruas (3 colunas de botões lado a lado, sem setas nem paginação)
-        self._ruas_container = ctk.CTkScrollableFrame(left, height=175, fg_color="#181818", corner_radius=8)
-        self._ruas_container.grid(row=4, column=0, sticky="nsew", padx=12, pady=(0, 8))
-        for col_idx in range(3):
-            self._ruas_container.columnconfigure(col_idx, weight=1)
-
-        self._renderizar_grid_ruas(self._ruas_todas[:30])
-
-        # Número, Complemento e Referência
-        end_detalhe = ctk.CTkFrame(left, fg_color="transparent")
-        end_detalhe.grid(row=5, column=0, sticky="ew", padx=14, pady=(0, 12))
-        end_detalhe.columnconfigure(0, weight=1)
-        end_detalhe.columnconfigure(1, weight=2)
-        end_detalhe.columnconfigure(2, weight=2)
-
         self._num_var  = ctk.StringVar()
         self._comp_var = ctk.StringVar()
         self._ref_var  = ctk.StringVar()
 
-        f_num = ctk.CTkFrame(end_detalhe, fg_color="transparent")
-        f_num.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        ctk.CTkLabel(f_num, text="Número", font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE).pack(anchor="w")
-        self._num_entry = ctk.CTkEntry(f_num, textvariable=self._num_var, placeholder_text="123", height=34, font=ctk.CTkFont(size=13))
-        self._num_entry.pack(fill="x", pady=(2, 0))
+        titulo_secao(left, "Cliente", "pessoa").grid(row=0, column=0, sticky="w", padx=16, pady=(12, 4))
+        cliente = ctk.CTkFrame(left, fg_color="transparent")
+        cliente.grid(row=1, column=0, sticky="ew", padx=12)
+        self._nome_entry = self._campo(cliente, 0, 3, "Nome", self._nome_var)
+        self._campo(cliente, 1, 2, "Telefone / WhatsApp", self._fone_var)
+
+        titulo_secao(left, "Endereço", "local").grid(row=2, column=0, sticky="w", padx=16, pady=(12, 4))
+        endereco = ctk.CTkFrame(left, fg_color="transparent")
+        endereco.grid(row=3, column=0, sticky="ew", padx=12)
+        self._entry_rua = self._campo(endereco, 0, 5, "Rua (digite para buscar ou clique abaixo)", self._rua_var)
+        self._num_entry = self._campo(endereco, 1, 1, "Número", self._num_var)
+        self._campo(endereco, 2, 2, "Compl. / Apto", self._comp_var)
+        self._campo(endereco, 3, 3, "Ponto de referência", self._ref_var)
+        self._rua_var.trace_add("write", self._filtrar_grid_ruas)
         self._num_var.trace_add("write", self._on_num_change_debounce)
 
-        f_comp = ctk.CTkFrame(end_detalhe, fg_color="transparent")
-        f_comp.grid(row=0, column=1, sticky="ew", padx=4)
-        ctk.CTkLabel(f_comp, text="Compl. / Apto", font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE).pack(anchor="w")
-        ctk.CTkEntry(f_comp, textvariable=self._comp_var, placeholder_text="Apto 201, Bl B", height=34, font=ctk.CTkFont(size=13)).pack(fill="x", pady=(2, 0))
-
-        f_ref = ctk.CTkFrame(end_detalhe, fg_color="transparent")
-        f_ref.grid(row=0, column=2, sticky="ew", padx=(4, 0))
-        ctk.CTkLabel(f_ref, text="Ponto de Ref.", font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE).pack(anchor="w")
-        ctk.CTkEntry(f_ref, textvariable=self._ref_var, placeholder_text="Próximo à praça", height=34, font=ctk.CTkFont(size=13)).pack(fill="x", pady=(2, 0))
+        self._grade_ruas = GradeCartoes(
+            left, ao_clicar=lambda item: self._selecionar_rua(item["chave"]), colunas=3, altura=34, espaco=6,
+            tam_titulo=12, cor_fundo=COR_CINZA_BARRA)
+        self._grade_ruas.grid(row=4, column=0, sticky="nsew", padx=(16, 8), pady=(10, 4))
+        self._renderizar_grid_ruas(self._ruas_todas[:30])
 
         # ── Bairros (Chips Rápidos) ──
-        self._secao(left, "🏘  BAIRRO DE DOIS IRMÃOS", row=6)
+        titulo_secao(left, "Bairro", "bairro").grid(row=5, column=0, sticky="w", padx=16, pady=(6, 4))
         bairro_frame = ctk.CTkFrame(left, fg_color="transparent")
-        bairro_frame.grid(row=7, column=0, sticky="ew", padx=12, pady=(0, 10))
+        bairro_frame.grid(row=6, column=0, sticky="ew", padx=13, pady=(0, 12))
+        for c in range(5):
+            bairro_frame.columnconfigure(c, weight=1, uniform="bairro")
 
         for idx, b in enumerate(BAIRROS_DOIS_IRMAOS):
             chip = ChipButton(
-                bairro_frame, text=b,
+                bairro_frame, text=b, width=80,
                 on_select=lambda t, s, bairro=b: self._selecionar_bairro(bairro, s)
             )
-            chip.grid(row=idx // 4, column=idx % 4, padx=3, pady=2, sticky="w")
+            chip.grid(row=idx // 5, column=idx % 5, padx=3, pady=3, sticky="ew")
             self._bairro_chips.append(chip)
 
         # ── Coluna Direita: Taxa de Tele e Resumo do Pedido ──
-        right = ctk.CTkFrame(scroll, fg_color=COR_CINZA_BARRA, corner_radius=12)
-        right.grid(row=0, column=1, sticky="nsew", padx=(8, 0), pady=2)
-        right.columnconfigure(0, weight=1)
+        right = ctk.CTkFrame(body, width=380, fg_color=COR_CINZA_BARRA)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.pack_propagate(False)
 
-        self._secao(right, "🛵  TAXA DE TELE-ENTREGA", row=0)
+        titulo_secao(right, "Taxa de entrega", "entrega").pack(anchor="w", padx=16, pady=(12, 4))
 
         # Container dinâmico dos botões de taxa rápida (carregados do DB)
         self._taxas_chips_frame = ctk.CTkFrame(right, fg_color="transparent")
-        self._taxas_chips_frame.grid(row=1, column=0, sticky="ew", padx=12, pady=4)
+        self._taxas_chips_frame.pack(fill="x", padx=13)
+        for c in range(3):
+            self._taxas_chips_frame.columnconfigure(c, weight=1, uniform="taxa")
         self._carregar_chips_taxas()
 
         # Campo personalizado de taxa
         taxa_custom_frame = ctk.CTkFrame(right, fg_color="transparent")
-        taxa_custom_frame.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 8))
-
-        ctk.CTkLabel(taxa_custom_frame, text="Outro valor: R$", font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE).pack(side="left", padx=(0, 6))
+        taxa_custom_frame.pack(fill="x", padx=16, pady=(8, 4))
+        ctk.CTkLabel(taxa_custom_frame, text="Outro valor  R$", font=ctk.CTkFont(size=13), text_color=COR_TEXTO_SUAVE).pack(side="left", padx=(0, 8))
         self._taxa_entry = ctk.CTkEntry(
             taxa_custom_frame, textvariable=self._taxa_var,
-            width=100, height=34, font=ctk.CTkFont(size=14, weight="bold"), justify="right"
+            width=110, height=36, font=ctk.CTkFont(size=15, weight="bold"), justify="right"
         )
         self._taxa_entry.pack(side="left")
         self._taxa_var.trace_add("write", self._on_taxa_change)
 
         # Feedback visual de taxa memorizada por endereço (Rua + Número)
         self._hist_taxa_lbl = ctk.CTkLabel(
-            right, text="", font=ctk.CTkFont(size=11, weight="bold"),
-            text_color=COR_AZUL_POINT, anchor="w", justify="left"
+            right, text="", font=ctk.CTkFont(size=12, weight="bold"), height=36,
+            text_color=COR_AZUL_POINT, anchor="nw", justify="left", wraplength=345
         )
-        self._hist_taxa_lbl.grid(row=3, column=0, sticky="w", padx=14, pady=(0, 4))
+        self._hist_taxa_lbl.pack(fill="x", padx=16, pady=(2, 0))
 
-        # ── Resumo do Pedido ──
-        self._secao(right, "📋  RESUMO DO PEDIDO", row=4)
-
-        resumo_card = ctk.CTkFrame(right, fg_color="#1E1E1E", corner_radius=10)
-        resumo_card.grid(row=5, column=0, sticky="ew", padx=12, pady=4)
-        resumo_card.columnconfigure(0, weight=1)
-
-        self._sub_lbl = ctk.CTkLabel(resumo_card, text="Subtotal:      R$ 0,00", font=ctk.CTkFont(size=13), anchor="w")
-        self._sub_lbl.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 2))
-
-        self._taxa_lbl = ctk.CTkLabel(resumo_card, text="Taxa entrega:  R$ 0,00", font=ctk.CTkFont(size=13), anchor="w")
-        self._taxa_lbl.grid(row=1, column=0, sticky="ew", padx=12, pady=2)
-
-        ctk.CTkFrame(resumo_card, height=1, fg_color="#444").grid(row=2, column=0, sticky="ew", padx=8, pady=3)
-
-        self._total_lbl = ctk.CTkLabel(
-            resumo_card, text="TOTAL:         R$ 0,00",
-            font=ctk.CTkFont(size=17, weight="bold"),
-            text_color=COR_PRIMARIA, anchor="w"
-        )
-        self._total_lbl.grid(row=3, column=0, sticky="ew", padx=12, pady=(2, 10))
-
-        # ── Navegação ──
+        # ── Navegação (fixa embaixo) ──
         nav_frame = ctk.CTkFrame(right, fg_color="transparent")
-        nav_frame.grid(row=5, column=0, sticky="ew", padx=12, pady=12)
-        nav_frame.columnconfigure(0, weight=1)
+        nav_frame.pack(side="bottom", fill="x", padx=16, pady=(8, 14))
         nav_frame.columnconfigure(1, weight=1)
 
         btn_voltar = ctk.CTkButton(
-            nav_frame, text="◀  Voltar",
-            height=42, font=ctk.CTkFont(size=13, weight="bold"),
-            fg_color="#444", hover_color="#555",
-            corner_radius=10,
-            command=self._on_back
+            nav_frame, text="Voltar", image=icone("voltar", 16), width=100, height=48,
+            font=ctk.CTkFont(size=14, weight="bold"), corner_radius=10,
+            fg_color=COR_NEUTRO, hover_color=COR_NEUTRO_HVR, command=self._on_back
         )
-        btn_voltar.grid(row=0, column=0, padx=(0, 4), sticky="ew")
-        habilitar_feedback_clique(btn_voltar, cor_flash="#666", debounce_ms=200)
+        btn_voltar.grid(row=0, column=0, padx=(0, 8))
+        habilitar_feedback_clique(btn_voltar, cor_flash=COR_NEUTRO_HVR, debounce_ms=200)
 
         btn_avancar = ctk.CTkButton(
-            nav_frame, text="Avançar para Pagamento  ➜",
-            height=42, font=ctk.CTkFont(size=13, weight="bold"),
-            fg_color=COR_VERDE, hover_color=COR_VERDE_HVR,
-            corner_radius=10,
-            command=self._avancar
+            nav_frame, text="Ir para pagamento", image=icone("avancar", 16), compound="right", height=48,
+            font=ctk.CTkFont(size=15, weight="bold"), corner_radius=10,
+            fg_color=COR_VERDE, hover_color=COR_VERDE_HVR, command=self._avancar
         )
-        btn_avancar.grid(row=0, column=1, padx=(4, 0), sticky="ew")
+        btn_avancar.grid(row=0, column=1, sticky="ew")
         habilitar_feedback_clique(btn_avancar, cor_flash=COR_VERDE_HVR, debounce_ms=250)
+
+        # ── Resumo do Pedido ──
+        resumo = ctk.CTkFrame(right, fg_color="transparent")
+        resumo.pack(side="bottom", fill="x", padx=16)
+        divisor(resumo).pack(fill="x", pady=(0, 8))
+        linha, self._sub_lbl = linha_valor(resumo, "Subtotal")
+        linha.pack(fill="x")
+        linha, self._taxa_lbl = linha_valor(resumo, "Taxa de entrega")
+        linha.pack(fill="x")
+        linha, self._total_lbl = linha_valor(resumo, "Total", destaque=True)
+        linha.pack(fill="x", pady=(6, 4))
 
     # ── Helpers e Grid de Ruas ────────────────────────────────────────────────
 
-    def _secao(self, parent, titulo, row):
+    def _campo(self, parent, coluna: int, peso: int, rotulo: str, var) -> ctk.CTkEntry:
+        """Campo com rótulo em cima, lado a lado com os outros do mesmo quadro."""
+        parent.columnconfigure(coluna, weight=peso)
         ctk.CTkLabel(
-            parent, text=titulo,
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=COR_TEXTO_SUAVE
-        ).grid(row=row, column=0, sticky="w", padx=14, pady=(12, 4))
+            parent, text=rotulo, font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE, height=20
+        ).grid(row=0, column=coluna, sticky="w", padx=5)
+        entry = ctk.CTkEntry(parent, textvariable=var, width=60, height=34, font=ctk.CTkFont(size=14))
+        entry.grid(row=1, column=coluna, sticky="ew", padx=4)
+        return entry
 
     def _renderizar_grid_ruas(self, ruas: list[str]):
-        """Renderiza botões de ruas em 3 colunas lado a lado sem paginação."""
-        for w in self._ruas_container.winfo_children():
-            w.destroy()
-
-        self._rua_botoes.clear()
-        COLS = 3
-        rua_atual = self._rua_var.get().strip()
-
-        for idx, rua in enumerate(ruas):
-            r, c = divmod(idx, COLS)
-            is_selected = (rua.lower() == rua_atual.lower())
-            btn = ctk.CTkButton(
-                self._ruas_container,
-                text=rua,
-                height=34,
-                font=ctk.CTkFont(size=11),
-                fg_color=COR_PRIMARIA if is_selected else "#282828",
-                hover_color=COR_PRIMARIA_HVR if is_selected else "#3A3A3A",
-                text_color="#FFFFFF" if is_selected else "#DDDDDD",
-                corner_radius=6,
-                anchor="center",
-                command=lambda nome=rua: self._selecionar_rua(nome)
-            )
-            btn.grid(row=r, column=c, padx=3, pady=3, sticky="ew")
-            habilitar_feedback_clique(btn, cor_flash=COR_PRIMARIA_HVR, debounce_ms=100)
-            self._rua_botoes.append((rua, btn))
+        """Mostra as ruas na grade, com a rua escolhida em destaque."""
+        rua_atual = self._rua_var.get().strip().lower()
+        escolhida = next((r for r in ruas if r.lower() == rua_atual), None)
+        self._grade_ruas.mostrar([(None, [{"chave": r, "titulo": r} for r in ruas])], selecionado=escolhida)
 
     def _carregar_ruas(self, force=False):
         """Carrega ruas do SQLite local e indexa com algoritmo dinâmico de siglas (em memória)."""
@@ -403,6 +325,7 @@ class ScreenDelivery(ctk.CTkFrame):
         3. Limite de renderização aos 30 resultados mais relevantes (performance CustomTkinter).
         """
         self._debounce_id = None
+        self._consultar_e_aplicar_historico_endereco()
         filtro_raw = self._rua_var.get().strip()
         if not filtro_raw:
             self._renderizar_grid_ruas(self._ruas_todas[:30])
@@ -434,14 +357,7 @@ class ScreenDelivery(ctk.CTkFrame):
 
     def _selecionar_rua(self, rua: str):
         self._rua_var.set(rua)
-        # Atualizar destaque visual de todos os botões no grid
-        for nome_btn, btn in self._rua_botoes:
-            is_match = (nome_btn.lower() == rua.lower())
-            btn.configure(
-                fg_color=COR_PRIMARIA if is_match else "#282828",
-                hover_color=COR_PRIMARIA_HVR if is_match else "#3A3A3A",
-                text_color="#FFFFFF" if is_match else "#DDDDDD"
-            )
+        self._grade_ruas.selecionar(rua)
 
         # 1. Se o número já estiver preenchido, prioriza a busca no histórico exato (Rua + Número)
         num_atual = self._num_var.get().strip()
@@ -449,21 +365,13 @@ class ScreenDelivery(ctk.CTkFrame):
             self._consultar_e_aplicar_historico_endereco()
             return
 
-        # 2. Caso contrário, aplica sugestão padrão associada à via se disponível
+        # 2. Só a rua não define a taxa (há ruas com dois valores): aqui só o bairro é sugerido
+        self._consultar_e_aplicar_historico_endereco()
         rua_info = getattr(self, "_ruas_map", {}).get(rua)
         if rua_info:
             bairro_rua = rua_info.get("bairro")
             if bairro_rua and not self._bairro_sel.get():
                 self._selecionar_bairro(bairro_rua)
-
-            taxa_rua = float(rua_info.get("taxa") or 0.0)
-            if taxa_rua > 0:
-                try:
-                    taxa_atual = float(self._taxa_var.get().replace(",", "."))
-                except ValueError:
-                    taxa_atual = 0.0
-                if taxa_atual == 0.0:
-                    self._selecionar_taxa(taxa_rua)
 
     def _on_num_change_debounce(self, *_):
         """Debounce de 200ms para consulta automática de histórico de frete ao digitar número."""
@@ -473,19 +381,23 @@ class ScreenDelivery(ctk.CTkFrame):
 
     def _consultar_e_aplicar_historico_endereco(self):
         """Consulta o banco de dados para recuperar o frete e bairro praticados anteriormente."""
-        self._hist_debounce_id = None
+        if self._hist_debounce_id:
+            self.after_cancel(self._hist_debounce_id)
+            self._hist_debounce_id = None
         rua = self._rua_var.get().strip()
         num = self._num_var.get().strip()
 
-        if not rua or not num:
-            if hasattr(self, "_hist_taxa_lbl"):
-                self._hist_taxa_lbl.configure(text="")
-            return
+        if (rua, num) == self._endereco_consultado:
+            return  # Mesmo endereço: não sobrescreve a taxa que o operador ajustou
+        self._endereco_consultado = (rua, num)
+        self._limpar_aviso()
 
-        try:
-            hist = obter_historico_endereco(rua, num)
-        except Exception:
-            hist = None
+        hist = None
+        if rua and num:
+            try:
+                hist = obter_historico_endereco(rua, num)
+            except Exception:
+                pass
 
         if hist:
             taxa_hist = float(hist.get("taxa_frete") or 0.0)
@@ -494,14 +406,19 @@ class ScreenDelivery(ctk.CTkFrame):
                 self._selecionar_bairro(bairro_hist)
 
             self._selecionar_taxa(taxa_hist)
-            if hasattr(self, "_hist_taxa_lbl"):
-                taxa_fmt = f"R$ {taxa_hist:.2f}".replace(".", ",")
-                self._hist_taxa_lbl.configure(
-                    text=f"💡 Histórico do endereço (nº {num}): {taxa_fmt}"
-                )
-        else:
-            if hasattr(self, "_hist_taxa_lbl"):
-                self._hist_taxa_lbl.configure(text="")
+            self._taxa_auto = True
+            taxa_fmt = f"R$ {taxa_hist:.2f}".replace(".", ",")
+            self._hist_taxa_lbl.configure(text=f"Última taxa deste endereço (nº {num}): {taxa_fmt}")
+            return
+
+        # Endereço mudou: a taxa trazida do endereço anterior não vale mais
+        if self._taxa_auto:
+            for chip in self._taxa_chips:
+                chip.set_selected(False)
+            self._taxa_var.set("0")
+        self._hist_taxa_lbl.configure(
+            text="Sem taxa anterior para esta rua e número. Informe a taxa." if rua and num else ""
+        )
 
     def _selecionar_bairro(self, bairro: str, selecionado: bool = True):
         if selecionado:
@@ -516,24 +433,29 @@ class ScreenDelivery(ctk.CTkFrame):
                     chip.set_selected(False)
 
     def _carregar_chips_taxas(self):
-        for w in self._taxas_chips_frame.winfo_children():
-            w.destroy()
-
-        self._taxa_chips.clear()
         taxas_db = listar_taxas(apenas_ativas=True)
-
         if not taxas_db:
             opcoes = [(0.0, "Grátis")] + [(t, f"R$ {int(t) if t == int(t) else t}") for t in TAXAS_RAPIDAS]
         else:
             opcoes = [(t["valor"], t["label"]) for t in taxas_db]
 
+        if opcoes == self._taxas_exibidas:
+            # Mesmas opções: só desmarca, como em uma tela recém-aberta
+            for chip in self._taxa_chips:
+                chip.set_selected(False)
+            return
+        self._taxas_exibidas = opcoes
+        for chip in self._taxa_chips:
+            chip.destroy()
+        self._taxa_chips.clear()
+
         for idx, (val, label) in enumerate(opcoes):
             chip = ChipButton(
                 self._taxas_chips_frame,
-                text=label,
+                text=label, width=80,
                 on_select=lambda t, s, v=val: self._selecionar_taxa(v) if s else None
             )
-            chip.grid(row=idx // 3, column=idx % 3, padx=4, pady=4, sticky="w")
+            chip.grid(row=idx // 3, column=idx % 3, padx=3, pady=3, sticky="ew")
             self._taxa_chips.append(chip)
 
     def _selecionar_taxa(self, valor: float):
@@ -556,6 +478,8 @@ class ScreenDelivery(ctk.CTkFrame):
         self._atualizar_resumo()
 
     def _on_taxa_change(self, *_):
+        self._taxa_auto = False
+        self._limpar_aviso()
         self._atualizar_resumo()
 
     def _atualizar_resumo(self):
@@ -570,11 +494,43 @@ class ScreenDelivery(ctk.CTkFrame):
         total = sub + taxa
         self._state["total"] = total
 
-        self._sub_lbl.configure(text=f"Subtotal:     R$ {sub:.2f}".replace(".", ","))
-        self._taxa_lbl.configure(text=f"Taxa entrega:  R$ {taxa:.2f}".replace(".", ","))
-        self._total_lbl.configure(text=f"TOTAL:        R$ {total:.2f}".replace(".", ","))
+        for lbl, valor in ((self._sub_lbl, sub), (self._taxa_lbl, taxa), (self._total_lbl, total)):
+            lbl.configure(text=f"R$ {valor:.2f}".replace(".", ","))
+
+    # ── Enter para avançar ────────────────────────────────────────────────────
+
+    def focar(self):
+        self._nome_entry.focus_set()
+
+    def avancar_com_enter(self):
+        """Avança se estiver tudo preenchido; se faltar algo, avisa e põe o cursor no campo."""
+        self._consultar_e_aplicar_historico_endereco()
+        self._atualizar_resumo()
+        rua, num = self._rua_var.get().strip(), self._num_var.get().strip()
+        taxa = self._state["taxa_entrega"]
+        # Sem endereço nem taxa é venda de balcão: nada é obrigatório
+        if any((rua, num, self._comp_var.get().strip(), self._ref_var.get().strip(), self._bairro_sel.get(), taxa)):
+            if not rua:
+                return self._avisar("Falta a rua da entrega.", self._entry_rua)
+            if not num:
+                return self._avisar("Falta o número do endereço.", self._num_entry)
+            if taxa <= 0 and not any(chip.selected for chip in self._taxa_chips):
+                return self._avisar("Informe a taxa de entrega ou marque Grátis.", self._taxa_entry)
+        self._avancar()
+
+    def _avisar(self, texto: str, campo):
+        self._avisando = True
+        self._hist_taxa_lbl.configure(text=texto, text_color=COR_DESTAQUE)
+        campo.focus_set()
+        campo.select_range(0, "end")
+
+    def _limpar_aviso(self):
+        if self._avisando:
+            self._avisando = False
+            self._hist_taxa_lbl.configure(text="", text_color=COR_AZUL_POINT)
 
     def _avancar(self):
+        self._consultar_e_aplicar_historico_endereco()  # não espera o debounce do número
         self._state["cliente_nome"] = self._nome_var.get().strip()
         self._state["cliente_fone"] = self._fone_var.get().strip()
         self._state["rua"]          = self._rua_var.get().strip()
@@ -595,6 +551,8 @@ class ScreenDelivery(ctk.CTkFrame):
         self._ref_var.set("")
         self._bairro_sel.set("")
         self._taxa_var.set("0")
+        self._endereco_consultado = None
+        self._limpar_aviso()
         for chip in self._bairro_chips:
             chip.set_selected(False)
         for chip in self._taxa_chips:
@@ -617,6 +575,10 @@ class ScreenDelivery(ctk.CTkFrame):
             for chip in self._bairro_chips:
                 chip.set_selected(chip._text == b_atual if b_atual else False)
 
+        marcada = next((chip._text for chip in self._taxa_chips if chip.selected), None)
         self._carregar_chips_taxas()
+        for chip in self._taxa_chips:  # ao voltar do pagamento, a taxa escolhida continua marcada
+            if chip._text == marcada:
+                chip.set_selected(True)
         self._atualizar_resumo()
 

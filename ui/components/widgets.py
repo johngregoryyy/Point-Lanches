@@ -1,14 +1,16 @@
 # ui/components/widgets.py - Componentes reutilizáveis (v2)
 # =============================================================================
 
+import tkinter as tk
 import customtkinter as ctk
 from version import __version__
 from config import (
-    COR_PRIMARIA, COR_PRIMARIA_HVR, COR_CINZA_CARD,
-    COR_VERDE, COR_VERDE_HVR, COR_VERMELHO, COR_VERMELHO_HVR,
-    COR_TEXTO, COR_TEXTO_SUAVE, COR_SELECAO,
-    COR_CINZA_BARRA, COR_AZUL_POINT
+    COR_AZUL_POINT, COR_BORDA, COR_CAMPO, COR_CINZA_BARRA, COR_CINZA_CARD, COR_NEUTRO,
+    COR_PRIMARIA, COR_PRIMARIA_HVR, COR_SELECAO, COR_TEXTO, COR_TEXTO_FRACO, COR_TEXTO_SUAVE, COR_VERMELHO_TXT,
+    COR_VERDE, FONTE_APP,
 )
+from ui.tema import icone
+from ui.components.grade import retangulo
 
 
 # ── Utilitário de Feedback Visual e Prevenção de Duplo-Clique ──────────────────
@@ -58,68 +60,6 @@ def habilitar_feedback_clique(botao: ctk.CTkButton, cor_flash: str = None, debou
     return botao
 
 
-class ProductCard(ctk.CTkButton):
-    """Card clicável de produto com feedback tátil imediato e prevenção de clique duplo."""
-
-    def __init__(self, master, nome: str, preco: float,
-                 descricao: str = "", categoria: str = "",
-                 eh_bebida: bool = False,
-                 on_click=None, **kwargs):
-        self._nome      = nome
-        self._preco     = preco
-        self._desc      = descricao
-        self._categoria = categoria
-        self._eh_bebida = bool(eh_bebida)
-        self._bloqueado = False
-
-        preco_fmt = f"R$ {preco:.2f}".replace(".", ",")
-        label = f"{nome}\n{preco_fmt}"
-
-        def _click_handler():
-            if self._bloqueado:
-                return
-            self._bloqueado = True
-
-            # Feedback tátil imediato: borda destacada e preenchimento ativo
-            try:
-                self.configure(fg_color=COR_PRIMARIA, border_color=COR_VERDE, border_width=2)
-                self.after(100, lambda: self.configure(
-                    fg_color=COR_CINZA_CARD, border_color=COR_PRIMARIA, border_width=1
-                ) if self.winfo_exists() else None)
-            except Exception:
-                pass
-
-            try:
-                if on_click:
-                    import inspect
-                    sig = inspect.signature(on_click)
-                    if len(sig.parameters) >= 5:
-                        on_click(nome, preco, descricao, categoria, self._eh_bebida)
-                    else:
-                        on_click(nome, preco, descricao, categoria)
-            finally:
-                self.after(200, self._desbloquear)
-
-        super().__init__(
-            master,
-            text=label,
-            font=ctk.CTkFont(size=12, weight="bold"),
-            height=74,
-            width=140,
-            corner_radius=10,
-            fg_color=COR_CINZA_CARD,
-            hover_color=COR_SELECAO,
-            text_color=COR_TEXTO,
-            border_color=COR_PRIMARIA,
-            border_width=1,
-            command=_click_handler,
-            **kwargs
-        )
-
-    def _desbloquear(self):
-        self._bloqueado = False
-
-
 class ChipButton(ctk.CTkButton):
     """Botão chip estilo pill com feedback tátil na seleção."""
 
@@ -133,21 +73,15 @@ class ChipButton(ctk.CTkButton):
             master,
             text=text,
             height=32,
-            corner_radius=16,
+            corner_radius=8,
             font=ctk.CTkFont(size=12),
-            border_width=2,
+            border_width=1,
             **kwargs
         )
         self._apply_state()
         self.configure(command=self._toggle)
 
     def _toggle(self):
-        # Feedback tátil instantâneo ao clicar
-        try:
-            self.configure(border_color="#FFFFFF")
-        except Exception:
-            pass
-
         self._selected = not self._selected
         self._apply_state()
         if self._on_select:
@@ -159,17 +93,19 @@ class ChipButton(ctk.CTkButton):
                 fg_color=COR_PRIMARIA,
                 hover_color=COR_PRIMARIA_HVR,
                 text_color="#FFFFFF",
-                border_color=COR_PRIMARIA,
+                border_color=COR_AZUL_POINT,
             )
         else:
             self.configure(
-                fg_color="transparent",
-                hover_color="#3A3A3A",
-                text_color=COR_TEXTO_SUAVE,
-                border_color="#555555",
+                fg_color=COR_CINZA_CARD,
+                hover_color=COR_SELECAO,
+                text_color=COR_TEXTO,
+                border_color=COR_BORDA,
             )
 
     def set_selected(self, val: bool):
+        if val == self._selected:
+            return  # sem mudança, sem redesenho
         self._selected = val
         self._apply_state()
 
@@ -211,107 +147,125 @@ class RadioChip(ctk.CTkFrame):
         self._on_chip_select(str(val), True)
 
 
+class Quantidade(tk.Canvas):
+    """Seletor de quantidade em uma peça só: [ −  2  + ]."""
+
+    def __init__(self, master, valor: int, ao_mudar, largura=104, altura=32, tamanho=14, cor_fundo=COR_CINZA_CARD):
+        self._esc = esc = ctk.ScalingTracker.get_widget_scaling(master)
+        self._larg, self._alt = round(largura * esc), round(altura * esc)
+        super().__init__(master, width=self._larg, height=self._alt, bg=cor_fundo, highlightthickness=0, bd=0, cursor="hand2")
+        self._valor, self._ao_mudar = valor, ao_mudar
+        self._lado_ativo = 0
+        self._digitado, self._hora_digito = 0, 0
+
+        raio, linha = round(8 * esc), max(1, round(esc))
+        self._img_fundo = retangulo(self, self._larg, self._alt, raio, COR_CAMPO, COR_BORDA, cor_fundo, linha)
+        folga = max(2, round(3 * esc))
+        lado = self._alt - 2 * folga
+        self._img_lado = {cor: retangulo(self, lado, lado, raio - folga // 2, cor, cor, COR_CAMPO)
+                          for cor in (COR_NEUTRO, COR_PRIMARIA)}
+        self.create_image(0, 0, image=self._img_fundo, anchor="nw")
+        self._lados = {
+            -1: self.create_image(folga, folga, image=self._img_lado[COR_NEUTRO], anchor="nw"),
+            1: self.create_image(self._larg - folga, folga, image=self._img_lado[COR_NEUTRO], anchor="ne"),
+        }
+        # Sinais desenhados como traços, sempre centralizados e nítidos
+        meio, braco, traco = self._alt // 2, round(5 * esc), max(2, round(1.6 * esc))
+        self._menos = self.create_line(meio - braco, meio, meio + braco + 1, meio, width=traco, fill=COR_TEXTO)
+        cx = self._larg - meio
+        self.create_line(cx - braco, meio, cx + braco + 1, meio, width=traco, fill=COR_TEXTO)
+        self.create_line(cx, meio - braco, cx, meio + braco + 1, width=traco, fill=COR_TEXTO)
+        self._texto = self.create_text(self._larg // 2, meio, fill=COR_TEXTO, font=(FONTE_APP, -round(tamanho * esc), "bold"))
+        self._mostrar()
+
+        self.bind("<Motion>", lambda e: self._destacar(self._lado(e.x)))
+        self.bind("<Leave>", lambda e: self._destacar(0))
+        self.bind("<Button-1>", lambda e: self._mudar(self._lado(e.x)))
+        self.bind("<Double-Button-1>", lambda e: self._mudar(self._lado(e.x)))  # cliques rápidos contam todos
+
+    def _lado(self, x):
+        return -1 if x < self._alt else 1 if x > self._larg - self._alt else 0
+
+    def _destacar(self, lado):
+        if lado == -1 and self._valor <= 1:
+            lado = 0
+        if lado != self._lado_ativo:
+            for k, item in self._lados.items():
+                self.itemconfigure(item, image=self._img_lado[COR_PRIMARIA if k == lado else COR_NEUTRO])
+            self._lado_ativo = lado
+
+    def _mudar(self, passo):
+        if passo and self._valor + passo >= 1:
+            self._valor += passo
+            self._mostrar()
+            self._ao_mudar(self._valor)
+
+    def digitar(self, evento):
+        """Números do teclado definem a quantidade: 5 vira 5; 1 e 2 em seguida viram 12. Backspace volta para 1."""
+        if isinstance(evento.widget, tk.Entry):
+            return  # está escrevendo em um campo de texto
+        if evento.keysym == "BackSpace":
+            novo = 1
+        elif evento.char and evento.char in "0123456789":
+            continua = evento.time - self._hora_digito < 1000 and self._digitado < 10
+            self._digitado = (self._digitado * 10 if continua else 0) + int(evento.char)
+            self._hora_digito = evento.time
+            novo = self._digitado
+        else:
+            return
+        if novo >= 1:
+            self._valor = novo
+            self._mostrar()
+            self._ao_mudar(novo)
+
+    def _mostrar(self):
+        self.itemconfigure(self._texto, text=str(self._valor))
+        self.itemconfigure(self._menos, fill=COR_TEXTO if self._valor > 1 else COR_TEXTO_FRACO)
+        if self._valor <= 1:
+            self._destacar(0)
+
+
 class CartItem(ctk.CTkFrame):
-    """Linha do carrinho: [Nome + obs (expand=True)] [(-) [Qtd] (+)] [Preço (width=75)] [Lixeira (width=30)]"""
+    """Item do carrinho: nome e lixeira em cima, observação no meio, quantidade e preço embaixo."""
 
     def __init__(self, master, item: dict,
                  on_change=None, on_remove=None, **kwargs):
-        super().__init__(master, fg_color="#1E2430", corner_radius=8, **kwargs)
+        super().__init__(master, fg_color=COR_CINZA_CARD, corner_radius=10, **kwargs)
         self._item      = item
         self._on_change = on_change
         self._on_remove = on_remove
-
-        # Grid rigorosamente alinhado:
-        # Coluna 0: Nome + Obs (weight=1, absorve o espaço variável)
-        # Colunas 1, 2, 3: Controles fixos que jamais colapsam
         self.columnconfigure(0, weight=1)
-        self.columnconfigure(1, weight=0)
-        self.columnconfigure(2, weight=0)
-        self.columnconfigure(3, weight=0)
-        self.rowconfigure(0, weight=1)
 
-        nome_text = item["nome"]
-        obs = item.get("observacao", "")
-        if obs:
-            nome_text += f"\n↳ {obs}"
-
-        # 1. Nome do produto + Observações (expand=True)
         ctk.CTkLabel(
-            self, text=nome_text,
-            font=ctk.CTkFont(size=12, weight="bold"),
-            anchor="w", justify="left",
-            wraplength=115
-        ).grid(row=0, column=0, padx=(8, 2), pady=6, sticky="ew")
+            self, text=item["nome"], font=ctk.CTkFont(size=13, weight="bold"),
+            anchor="w", justify="left", wraplength=225
+        ).grid(row=0, column=0, padx=(12, 4), pady=(8, 0), sticky="ew")
 
-        # 2. Sub-frame horizontal exclusivo para quantidade (largura fixa 90px, sem expansão)
-        qty_frame = ctk.CTkFrame(self, fg_color="transparent", width=90, height=32)
-        qty_frame.grid(row=0, column=1, padx=2, pady=4, sticky="e")
-        qty_frame.pack_propagate(False)
+        ctk.CTkButton(
+            self, text="", image=icone("lixeira", 15, COR_TEXTO_SUAVE), width=28, height=26,
+            fg_color="transparent", hover_color=COR_SELECAO, corner_radius=6, command=self._remove
+        ).grid(row=0, column=1, padx=(0, 8), pady=(8, 0), sticky="ne")
 
-        # Botão Menos (-) tamanho fixo 28x28
-        self._btn_dec = ctk.CTkButton(
-            qty_frame, text="−", width=28, height=28,
-            font=ctk.CTkFont(size=16, weight="bold"),
-            fg_color="#3A1E1E", hover_color="#5A2828", text_color="#EF4444",
-            corner_radius=14,
-            command=self._decrement
-        )
-        self._btn_dec.pack(side="left", padx=1)
-        habilitar_feedback_clique(self._btn_dec, cor_flash="#5A1E1E", debounce_ms=100)
+        if item.get("observacao"):
+            ctk.CTkLabel(
+                self, text=item["observacao"], font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE,
+                anchor="w", justify="left", wraplength=255
+            ).grid(row=1, column=0, columnspan=2, padx=12, sticky="ew")
 
-        # Label Quantidade (largura fixa 30, texto centralizado)
-        self._qty_lbl = ctk.CTkLabel(
-            qty_frame, text=str(item["quantidade"]),
-            font=ctk.CTkFont(size=13, weight="bold"),
-            width=30, anchor="center"
-        )
-        self._qty_lbl.pack(side="left", padx=0)
+        rodape = ctk.CTkFrame(self, fg_color="transparent")
+        rodape.grid(row=2, column=0, columnspan=2, padx=12, pady=(4, 10), sticky="ew")
+        Quantidade(rodape, item["quantidade"], self._mudar_quantidade).pack(side="left")
+        self._preco_lbl = ctk.CTkLabel(rodape, text="", font=ctk.CTkFont(size=15, weight="bold"), text_color=COR_AZUL_POINT)
+        self._preco_lbl.pack(side="right")
+        self._mostrar_preco()
 
-        # Botão Mais (+) tamanho fixo 28x28
-        self._btn_inc = ctk.CTkButton(
-            qty_frame, text="+", width=28, height=28,
-            font=ctk.CTkFont(size=16, weight="bold"),
-            fg_color="#1E3828", hover_color="#2A5038", text_color="#10B981",
-            corner_radius=14,
-            command=self._increment
-        )
-        self._btn_inc.pack(side="left", padx=1)
-        habilitar_feedback_clique(self._btn_inc, cor_flash="#2A5038", debounce_ms=100)
-
-        # 3. Preço Total (largura fixa 75, alinhado à direita)
-        total = item['quantidade'] * item['preco_unit']
-        self._preco_lbl = ctk.CTkLabel(
-            self,
-            text=f"R$ {total:.2f}".replace(".", ","),
-            font=ctk.CTkFont(size=12, weight="bold"),
-            width=75, anchor="e"
-        )
-        self._preco_lbl.grid(row=0, column=2, padx=(2, 4), sticky="e")
-
-        # 4. Botão Lixeira (largura fixa 30)
-        btn_del = ctk.CTkButton(
-            self, text="🗑", width=30, height=28,
-            fg_color="transparent", hover_color="#3A1A1A", text_color="#EF4444",
-            font=ctk.CTkFont(size=15),
-            corner_radius=6,
-            command=self._remove
-        )
-        btn_del.grid(row=0, column=3, padx=(0, 6), sticky="e")
-        habilitar_feedback_clique(btn_del, cor_flash="#5A1A1A", debounce_ms=150)
-
-    def _increment(self):
-        self._item["quantidade"] += 1
-        self._atualizar()
-
-    def _decrement(self):
-        if self._item["quantidade"] > 1:
-            self._item["quantidade"] -= 1
-            self._atualizar()
-
-    def _atualizar(self):
-        self._qty_lbl.configure(text=str(self._item["quantidade"]))
+    def _mostrar_preco(self):
         total = self._item["quantidade"] * self._item["preco_unit"]
         self._preco_lbl.configure(text=f"R$ {total:.2f}".replace(".", ","))
+
+    def _mudar_quantidade(self, valor: int):
+        self._item["quantidade"] = valor
+        self._mostrar_preco()
         if self._on_change:
             self._on_change()
 
@@ -320,144 +274,73 @@ class CartItem(ctk.CTkFrame):
             self._on_remove(self._item)
 
 
+def linha_valor(master, rotulo: str, destaque=False):
+    """Linha 'rótulo à esquerda, valor à direita'. Devolve (linha, label do valor)."""
+    linha = ctk.CTkFrame(master, fg_color="transparent")
+    ctk.CTkLabel(
+        linha, text=rotulo, font=ctk.CTkFont(size=17 if destaque else 13, weight="bold" if destaque else "normal"),
+        text_color=COR_TEXTO if destaque else COR_TEXTO_SUAVE
+    ).pack(side="left")
+    valor = ctk.CTkLabel(
+        linha, text="R$ 0,00", font=ctk.CTkFont(size=24 if destaque else 14, weight="bold"),
+        text_color=COR_AZUL_POINT if destaque else COR_TEXTO
+    )
+    valor.pack(side="right")
+    return linha, valor
+
+
 class TopBar(ctk.CTkFrame):
-    """Barra superior com logo, título e botões de ação."""
+    """Barra superior com logo, etapa do pedido e botões de ação."""
+
+    ETAPAS = ("Cardápio", "Entrega", "Pagamento")
 
     def __init__(self, master, titulo: str,
-                 on_admin=None, on_historico=None, on_balanco=None, on_despesas=None, on_logs=None, on_kds=None, on_login=None, on_sync=None, on_whatsapp=None, **kwargs):
-        super().__init__(master, height=48, corner_radius=0,
+                 on_admin=None, on_historico=None, on_balanco=None, on_despesas=None, on_logs=None, on_login=None, on_sync=None, **kwargs):
+        super().__init__(master, height=54, corner_radius=0,
                          fg_color=COR_CINZA_BARRA, **kwargs)
         self.pack_propagate(False)
         self._on_login = on_login
         self._on_sync = on_sync
+        self._abrindo = False  # True enquanto a ação clicada carrega: cliques na barra são ignorados
 
-        logo_frame = ctk.CTkFrame(self, fg_color="transparent")
-        logo_frame.pack(side="left", padx=14)
-
+        logo = ctk.CTkFrame(self, fg_color="transparent")
+        logo.pack(side="left", padx=(16, 22))
+        for texto, cor in (("Point", COR_TEXTO), (" Lanches", COR_AZUL_POINT)):
+            ctk.CTkLabel(logo, text=texto, font=ctk.CTkFont(size=19, weight="bold"), text_color=cor).pack(side="left")
         ctk.CTkLabel(
-            logo_frame, text="🍔 POINT",
-            font=ctk.CTkFont(size=16, weight="bold"),
-            text_color=COR_PRIMARIA
-        ).pack(side="left")
+            logo, text=f"v{__version__}", font=ctk.CTkFont(size=11), text_color=COR_TEXTO_FRACO
+        ).pack(side="left", padx=(6, 0), pady=(5, 0))
 
-        ctk.CTkLabel(
-            logo_frame, text=" LANCHES",
-            font=ctk.CTkFont(size=16, weight="bold", slant="italic"),
-            text_color=COR_AZUL_POINT
-        ).pack(side="left")
-
-        ctk.CTkLabel(
-            logo_frame, text=f"v{__version__}",
-            font=ctk.CTkFont(size=10, weight="bold"),
-            text_color="#64748B"
-        ).pack(side="left", padx=(6, 0), pady=(3, 0))
-
-        ctk.CTkLabel(
-            self, text=f"│  {titulo}",
-            font=ctk.CTkFont(size=13),
-            text_color=COR_TEXTO_SUAVE
-        ).pack(side="left", padx=6)
+        # Etapas do pedido, com a atual destacada
+        atual = self.ETAPAS.index(titulo)
+        self._etapas = ctk.CTkFrame(self, fg_color="transparent")
+        self._etapas.pack(side="left")
+        for i, etapa in enumerate(self.ETAPAS):
+            ctk.CTkLabel(
+                self._etapas, text=f"{i + 1}  {etapa}", height=28, corner_radius=8,
+                font=ctk.CTkFont(size=13, weight="bold" if i == atual else "normal"),
+                fg_color=COR_PRIMARIA if i == atual else "transparent",
+                text_color="#FFFFFF" if i == atual else COR_TEXTO_SUAVE if i < atual else COR_TEXTO_FRACO
+            ).pack(side="left", padx=2)
 
         # Botões à direita (ordem inversa com side=right)
-        if on_admin:
-            btn_adm = ctk.CTkButton(
-                self, text="⚙", width=38, height=32,
-                font=ctk.CTkFont(size=18),
-                fg_color="transparent",
-                hover_color="#3A3A3A",
-                command=on_admin
-            )
-            btn_adm.pack(side="right", padx=3)
-            habilitar_feedback_clique(btn_adm, cor_flash="#475569", debounce_ms=250)
-
-        if on_logs:
-            btn_logs = ctk.CTkButton(
-                self, text="📜", width=38, height=32,
-                font=ctk.CTkFont(size=17),
-                fg_color="transparent",
-                hover_color="#3A3A3A",
-                command=on_logs
-            )
-            btn_logs.pack(side="right", padx=3)
-            habilitar_feedback_clique(btn_logs, cor_flash="#475569", debounce_ms=250)
-
-        if on_kds:
-            btn_kds = ctk.CTkButton(
-                self, text="👨‍🍳 KDS", width=72, height=32,
-                font=ctk.CTkFont(size=12, weight="bold"),
-                fg_color="#1D4ED8",
-                hover_color="#1E40AF",
-                command=on_kds
-            )
-            btn_kds.pack(side="right", padx=4)
-            habilitar_feedback_clique(btn_kds, cor_flash="#3B82F6", debounce_ms=250)
-
-        # Botão WhatsApp integrado (v1.2.0)
-        if on_whatsapp:
-            btn_wpp = ctk.CTkButton(
-                self, text="💬 Zap", width=68, height=32,
-                font=ctk.CTkFont(size=12, weight="bold"),
-                fg_color="#16A34A",
-                hover_color="#15803D",
-                command=on_whatsapp
-            )
-            btn_wpp.pack(side="right", padx=4)
-            habilitar_feedback_clique(btn_wpp, cor_flash="#22C55E", debounce_ms=400)
-
-        if on_balanco:
-            btn_bal = ctk.CTkButton(
-                self, text="📊", width=38, height=32,
-                font=ctk.CTkFont(size=16),
-                fg_color="transparent",
-                hover_color="#3A3A3A",
-                command=on_balanco
-            )
-            btn_bal.pack(side="right", padx=3)
-            habilitar_feedback_clique(btn_bal, cor_flash="#475569", debounce_ms=250)
-
-        if on_despesas:
-            btn_desp = ctk.CTkButton(
-                self, text="💸", width=38, height=32,
-                font=ctk.CTkFont(size=16),
-                fg_color="transparent",
-                hover_color="#3A3A3A",
-                command=on_despesas
-            )
-            btn_desp.pack(side="right", padx=3)
-            habilitar_feedback_clique(btn_desp, cor_flash="#7F1D1D", debounce_ms=250)
-
-        if on_historico:
-            btn_hist = ctk.CTkButton(
-                self, text="📋", width=38, height=32,
-                font=ctk.CTkFont(size=18),
-                fg_color="transparent",
-                hover_color="#3A3A3A",
-                command=on_historico
-            )
-            btn_hist.pack(side="right", padx=3)
-            habilitar_feedback_clique(btn_hist, cor_flash="#475569", debounce_ms=250)
-
-        # Botão de Sincronização manual com Supabase
+        self._atalhos = []
+        for texto, nome_icone, comando in (
+            ("Ajustes", "ajustes", on_admin), ("Logs", "info", on_logs), ("Balanço", "grafico", on_balanco),
+            ("Despesas", "dinheiro", on_despesas), ("Histórico", "historico", on_historico),
+        ):
+            if comando:
+                self._atalho(texto, nome_icone, comando)
         if on_sync:
-            self._btn_sync = ctk.CTkButton(
-                self, text="🔄", width=38, height=32,
-                font=ctk.CTkFont(size=16),
-                fg_color="transparent",
-                hover_color="#3A3A3A",
-                command=self._disparar_sync
-            )
-            self._btn_sync.pack(side="right", padx=3)
-            habilitar_feedback_clique(self._btn_sync, cor_flash="#475569", debounce_ms=1000)
+            self._btn_sync = self._atalho("Sincronizar", "sincronizar", self._disparar_sync)
+        self.bind("<Configure>", self._ajustar_atalhos)
 
         # Botão de Login / Conectar Nuvem (visível em modo offline, oculto quando logado)
         self._btn_cloud_login = ctk.CTkButton(
-            self, text="☁️ Conectar", width=96, height=30,
-            font=ctk.CTkFont(size=11, weight="bold"),
-            fg_color="#0369A1", hover_color="#0284C7",
-            corner_radius=6,
-            command=self._disparar_login
+            self, text="Conectar", image=icone("nuvem", 16), width=100, height=32,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=lambda: self._clicar(self._btn_cloud_login, "nuvem", self._disparar_login)
         )
-        habilitar_feedback_clique(self._btn_cloud_login, cor_flash="#38BDF8", debounce_ms=250)
 
         # Listener para auto-ocultação quando logado no Supabase
         try:
@@ -470,23 +353,88 @@ class TopBar(ctk.CTkFrame):
             if self._on_login:
                 self._btn_cloud_login.pack(side="right", padx=5)
 
+    def _atalho(self, texto, nome_icone, comando):
+        btn = ctk.CTkButton(
+            self, text=texto, image=icone(nome_icone, 16, COR_TEXTO_SUAVE), width=36, height=34,
+            font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE,
+            fg_color="transparent", hover_color=COR_SELECAO
+        )
+        btn.configure(command=lambda: self._clicar(btn, nome_icone, comando))
+        btn.pack(side="right", padx=2)
+        self._atalhos.append((btn, texto))
+        return btn
+
+    # ── Confirmação de clique ─────────────────────────────────────────────────
+
+    def _clicar(self, btn, nome_icone, comando):
+        """Esmaece e trava o botão na hora; a ação só roda depois que isso já está na tela."""
+        if self._abrindo or btn.cget("state") == "disabled":
+            return
+        self._abrindo = True
+        normal = {"fg_color": btn.cget("fg_color"), "image": btn.cget("image"), "state": "normal"}
+        btn.configure(fg_color=COR_CAMPO, image=icone(nome_icone, 16, COR_TEXTO_FRACO), state="disabled")
+        self.update_idletasks()
+        self.after(10, lambda: self._executar(btn, normal, comando))
+
+    def _executar(self, btn, normal, comando):
+        def restaurar():
+            if btn.winfo_exists():
+                btn.configure(**normal)
+
+        try:
+            resultado = comando()
+        except Exception:
+            restaurar()
+            raise
+        finally:
+            # A folga descarta os cliques feitos enquanto a janela carregava
+            self.after(150, self._liberar_barra)
+
+        if isinstance(resultado, tk.Toplevel) and resultado.winfo_exists():
+            # O botão volta ao normal quando a janela que ele abriu for fechada
+            resultado.bind("<Destroy>", lambda e: restaurar() if e.widget is resultado else None, add="+")
+        elif btn is not getattr(self, "_btn_sync", None):  # o Sincronizar volta sozinho, quando termina
+            self.after(400, restaurar)
+
+    def _liberar_barra(self):
+        self._abrindo = False
+
+    def _ajustar_atalhos(self, evento):
+        """Em janelas estreitas, os atalhos ficam só com o ícone."""
+        compacto = evento.width / ctk.ScalingTracker.get_widget_scaling(self) < 1160
+        if compacto != getattr(self, "_compacto", False):
+            self._compacto = compacto
+            for btn, texto in self._atalhos:
+                btn.configure(text="" if compacto else texto)
+
     def _disparar_sync(self):
         """Dispara sincronização bidirecional em segundo plano com feedback visual."""
         if not hasattr(self, "_btn_sync"):
             return
-        self._btn_sync.configure(text="⏳", state="disabled")
+        self._btn_sync.configure(image=icone("relogio", 16, COR_AZUL_POINT))
 
         def _worker():
+            ok = False
             try:
                 from services.supabase_sync import sincronizar_tudo_com_supabase
-                sincronizar_tudo_com_supabase(timeout=6)
+                ok = sincronizar_tudo_com_supabase(timeout=6)
             except Exception as e:
                 print(f"Erro ao sincronizar manualmente: {e}")
 
+            def _voltar_ao_normal():
+                if self.winfo_exists():
+                    self._btn_sync.configure(
+                        text="" if getattr(self, "_compacto", False) else "Sincronizar", fg_color="transparent", state="normal",
+                        image=icone("sincronizar", 16, COR_TEXTO_SUAVE), text_color_disabled=COR_TEXTO_FRACO)
+
             def _update_ui():
-                if self.winfo_exists() and hasattr(self, "_btn_sync"):
-                    self._btn_sync.configure(text="✅")
-                    self.after(1200, lambda: self._btn_sync.configure(text="🔄", state="normal") if self.winfo_exists() and hasattr(self, "_btn_sync") else None)
+                if not self.winfo_exists():
+                    return
+                if ok:
+                    self._btn_sync.configure(image=icone("ok", 16, COR_AZUL_POINT))
+                else:
+                    self._btn_sync.configure(text="Não sincronizou", image=icone("nuvem", 16, COR_VERMELHO_TXT), text_color_disabled=COR_VERMELHO_TXT)
+                self.after(1200 if ok else 4000, _voltar_ao_normal)
                 if self._on_sync:
                     self._on_sync()
 
@@ -500,7 +448,7 @@ class TopBar(ctk.CTkFrame):
 
     def _disparar_login(self):
         if self._on_login:
-            self._on_login()
+            return self._on_login()
 
     def atualizar_status_auth(self, logado: bool = None):
         """Atualiza a visibilidade do botão de login: caso esteja logado, o ícone SOME."""

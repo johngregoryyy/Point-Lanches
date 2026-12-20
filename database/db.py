@@ -34,6 +34,57 @@ def get_persistent_data_dir() -> str:
     return data_dir
 
 
+def _migrar_banco_legado(candidatos: list[str], destino: str) -> bool:
+    """
+    Copia para 'destino' o banco legado com mais pedidos (empate: o mais recente).
+    Inclui o que ainda está no arquivo -wal e só cria 'destino' se a cópia terminar inteira.
+    Os arquivos originais não são alterados.
+    """
+    import shutil
+    import tempfile
+
+    melhor = None
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        for i, origem in enumerate(candidatos):
+            if not os.path.isfile(origem):
+                continue
+            try:
+                copia = os.path.join(tmp, f"legado_{i}.db")
+                shutil.copy2(origem, copia)
+                recente = os.path.getmtime(origem)
+                if os.path.isfile(origem + "-wal"):
+                    shutil.copy2(origem + "-wal", copia + "-wal")
+                    recente = max(recente, os.path.getmtime(origem + "-wal"))
+                conn = sqlite3.connect(copia)
+                try:
+                    pedidos = conn.execute("SELECT COUNT(*) FROM pedidos").fetchone()[0]
+                finally:
+                    conn.close()
+                if melhor is None or (pedidos, recente) > melhor[:2]:
+                    melhor = (pedidos, recente, copia)
+            except Exception as e:
+                print(f"Banco legado ignorado ({origem}): {e}")
+
+        if melhor is None:
+            return False
+
+        parcial = destino + ".migrando"
+        try:
+            if os.path.exists(parcial):
+                os.remove(parcial)
+            src, dst = sqlite3.connect(melhor[2]), sqlite3.connect(parcial)
+            try:
+                src.backup(dst)
+            finally:
+                src.close()
+                dst.close()
+            os.replace(parcial, destino)
+            return True
+        except Exception as e:
+            print(f"Falha ao migrar banco legado: {e}")
+            return False
+
+
 def get_base_dir() -> str:
     """
     Retorna o diretório base persistente da aplicação para o banco SQLite.
@@ -43,7 +94,7 @@ def get_base_dir() -> str:
     2. Se NÃO existir no diretório persistente (primeira execução ou upgrade de versão legada):
        - Verifica se há banco existente na pasta legada (%LOCALAPPDATA%/Point Lanches ou pasta do executável)
          e migra com segurança para o novo diretório sem perda de pedidos ou produtos.
-       - Se for instalação limpa nova, cria o diretório para que init_db() crie o schema inicial.
+       - Se não houver nenhum banco local, init_db() cria uma base vazia (o login traz os dados da nuvem).
     """
     # Em modo de desenvolvimento (não compilado), se houver banco na raiz do projeto, utiliza ele
     if not getattr(sys, "frozen", False):
@@ -66,14 +117,7 @@ def get_base_dir() -> str:
         os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "point_lanches.db") if getattr(sys, "frozen", False) else "",
     ]
 
-    for legado in candidatos_legados:
-        if legado and os.path.isfile(legado):
-            try:
-                import shutil
-                shutil.copy2(legado, target_db)
-                break
-            except Exception:
-                pass
+    _migrar_banco_legado([c for c in candidatos_legados if c], target_db)
 
     return data_dir
 
@@ -284,6 +328,17 @@ SCHEMA_TABELAS_PADRAO = {
             nome_arquivo_origem TEXT DEFAULT NULL,
             supabase_id         TEXT DEFAULT NULL,
             criado_em           DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """,
+    # Mudanças feitas neste PC que a nuvem ainda não recebeu (ver services/supabase_sync.py)
+    "fila_sync": """
+        CREATE TABLE IF NOT EXISTS fila_sync (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            tabela    TEXT NOT NULL,
+            metodo    TEXT NOT NULL,
+            query     TEXT NOT NULL DEFAULT '',
+            dados     TEXT DEFAULT NULL,
+            criado_em TEXT DEFAULT (datetime('now','localtime'))
         )
     """
 }
@@ -508,7 +563,9 @@ def importar_banco_sqlite(caminho_origem: str) -> tuple[bool, str]:
     try:
         test_conn = sqlite3.connect(caminho_origem)
         test_conn.row_factory = sqlite3.Row
-        check = test_conn.execute("PRAGMA integrity_check").fetchone()[0]
+        # "never used" é só espaço vazio dentro do arquivo: nenhum dado foi perdido
+        linhas = [l for r in test_conn.execute("PRAGMA integrity_check").fetchall() for l in r[0].splitlines()]
+        check = next((l for l in linhas if l != "ok" and not l.startswith("***") and not l.endswith("never used")), "ok")
         if check != "ok":
             test_conn.close()
             return False, f"O arquivo selecionado está corrompido: PRAGMA integrity_check retornou '{check}'."
@@ -556,6 +613,9 @@ def importar_banco_sqlite(caminho_origem: str) -> tuple[bool, str]:
 
         # 4. Executar migrações retrocompatíveis automáticas (auto-upgrade)
         executar_migracoes_retrocompativeis(db_path)
+        with get_connection() as conn:
+            # Mudanças pendentes de quando o backup foi feito já estão velhas: reenviá-las desfaria o que há na nuvem
+            conn.execute("DELETE FROM fila_sync")
 
         # 5. Notificar ouvintes e caches em memória
         _notificar_ruas_modificadas()
@@ -574,6 +634,33 @@ def importar_banco_sqlite(caminho_origem: str) -> tuple[bool, str]:
             pass
 
         return False, f"Falha ao importar banco: arquivo inválido ou bloqueado por outro processo. Detalhes: {str(e)}"
+
+
+# ── Fila de envio para a nuvem ────────────────────────────────────────────────
+
+def enfileirar(conn, tabela: str, metodo: str, dados=None, query: str = ""):
+    """
+    Guarda uma mudança para a nuvem na mesma transação da mudança local: uma nunca fica sem a outra.
+    Chame enviar_para_nuvem() depois de fechar a transação.
+    """
+    import json
+    if tabela not in ("pedidos", "itens_pedido", "despesas"):
+        # Num banco que nunca recebeu dados da nuvem, os ids do cardápio são só deste PC e não servem para ela
+        ligado = conn.execute("SELECT EXISTS(SELECT 1 FROM configuracoes WHERE chave='sync_cardapio_da_nuvem') "
+                              "OR EXISTS(SELECT 1 FROM pedidos WHERE supabase_id IS NOT NULL)").fetchone()[0]
+        if not ligado:
+            return
+    conn.execute("INSERT INTO fila_sync (tabela, metodo, query, dados) VALUES (?,?,?,?)",
+                 (tabela, metodo, query, json.dumps(dados) if dados is not None else None))
+
+
+def enviar_para_nuvem():
+    """Tenta enviar em segundo plano. Sem internet ou login, o que está guardado sobe depois."""
+    try:
+        from services.supabase_sync import enviar_pendencias_async
+        enviar_pendencias_async()
+    except Exception:
+        pass
 
 
 # ── Produtos e Categorias ─────────────────────────────────────────────────────
@@ -623,16 +710,11 @@ def adicionar_produto(categoria_id, nome, descricao, preco):
             (categoria_id, nome, descricao, preco)
         )
         prod_id = cur.lastrowid
-
-    if prod_id:
-        try:
-            from services.supabase_sync import sincronizar_item_supabase_async
-            sincronizar_item_supabase_async("produtos", {
-                "id": prod_id, "categoria_id": categoria_id, "nome": nome,
-                "descricao": descricao, "preco": preco, "ativo": 1
-            }, metodo="POST")
-        except Exception:
-            pass
+        enfileirar(conn, "produtos", "POST", {
+            "id": prod_id, "categoria_id": categoria_id, "nome": nome,
+            "descricao": descricao, "preco": preco, "ativo": 1
+        })
+    enviar_para_nuvem()
     return prod_id
 
 
@@ -642,120 +724,65 @@ def atualizar_produto(produto_id, nome, descricao, preco, categoria_id, ativo=1)
             "UPDATE produtos SET nome=?, descricao=?, preco=?, categoria_id=?, ativo=? WHERE id=?",
             (nome, descricao, preco, categoria_id, ativo, produto_id)
         )
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("produtos", {
+        enfileirar(conn, "produtos", "PATCH", {
             "nome": nome, "descricao": descricao, "preco": preco,
             "categoria_id": categoria_id, "ativo": ativo
-        }, metodo="PATCH", query_params=f"id=eq.{produto_id}")
-    except Exception:
-        pass
+        }, f"id=eq.{produto_id}")
+    enviar_para_nuvem()
 
 
 def remover_produto(produto_id):
     with get_connection() as conn:
         conn.execute("UPDATE produtos SET ativo=0 WHERE id=?", (produto_id,))
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("produtos", {"ativo": 0}, metodo="PATCH", query_params=f"id=eq.{produto_id}")
-    except Exception:
-        pass
+        enfileirar(conn, "produtos", "PATCH", {"ativo": 0}, f"id=eq.{produto_id}")
+    enviar_para_nuvem()
 
 
-def _sincronizar_mapa_categorias_bebidas(conn=None):
+def _gravar_mapa_bebidas(conn, mudancas: dict):
     """
-    Sincroniza o mapa de categorias de bebidas na tabela global 'configuracoes'
-    tanto localmente no SQLite quanto na nuvem Supabase via upsert.
-    Isso contorna a limitação de schema da tabela remota 'categorias' (sem coluna eh_bebida)
-    e propaga a classificação para todos os terminais.
+    A tabela 'categorias' da nuvem não tem a coluna eh_bebida: a classificação vai no mapa {id: 0 ou 1}
+    da configuração 'categorias_bebidas'. 'mudancas' leva só as categorias alteradas (None = removida).
     """
     import json
-    def _exec(c):
-        mapa = {}
-        for r in c.execute("SELECT id, eh_bebida FROM categorias").fetchall():
-            mapa[str(r["id"])] = int(r["eh_bebida"] or 0)
-        mapa_json = json.dumps(mapa)
-        c.execute("INSERT OR REPLACE INTO configuracoes (chave, valor) VALUES ('categorias_bebidas', ?)", (mapa_json,))
-        return mapa_json
-
-    mapa_json = None
-    if conn is not None:
-        mapa_json = _exec(conn)
-    else:
-        with get_connection() as c:
-            mapa_json = _exec(c)
-            c.commit()
-
-    if mapa_json is not None:
-        try:
-            from services.supabase_sync import sincronizar_item_supabase_async
-            sincronizar_item_supabase_async(
-                "configuracoes",
-                {"chave": "categorias_bebidas", "valor": mapa_json},
-                metodo="POST",
-                query_params="on_conflict=chave",
-                prefer="resolution=merge-duplicates,return=representation"
-            )
-        except Exception:
-            pass
+    mapa = {str(r["id"]): int(r["eh_bebida"] or 0) for r in conn.execute("SELECT id, eh_bebida FROM categorias").fetchall()}
+    conn.execute("INSERT OR REPLACE INTO configuracoes (chave, valor) VALUES ('categorias_bebidas', ?)", (json.dumps(mapa),))
+    enfileirar(conn, "categorias_bebidas", "POST", {str(k): v for k, v in mudancas.items()})
 
 
 def adicionar_categoria(nome, ordem=0, eh_bebida=0):
     with get_connection() as conn:
         cur = conn.execute("INSERT OR IGNORE INTO categorias (nome, ordem, eh_bebida) VALUES (?, ?, ?)", (nome, ordem, int(eh_bebida)))
-        cat_id = cur.lastrowid
-        if not cat_id or cat_id == 0:
+        if cur.rowcount:
+            cat_id = cur.lastrowid
+            # NÃO enviar eh_bebida: a tabela da nuvem só tem (id, nome, ordem)
+            enfileirar(conn, "categorias", "POST", {"id": cat_id, "nome": nome, "ordem": ordem})
+            _gravar_mapa_bebidas(conn, {cat_id: int(eh_bebida)})
+        else:  # Já existe uma com este nome
             r = conn.execute("SELECT id FROM categorias WHERE nome=?", (nome,)).fetchone()
             cat_id = r["id"] if r else None
-        conn.commit()
-
-    if cat_id:
-        try:
-            from services.supabase_sync import sincronizar_item_supabase_async
-            # Supabase 'categorias' possui apenas (id, nome, ordem). NÃO enviar eh_bebida para evitar HTTP 400
-            sincronizar_item_supabase_async("categorias", {"id": cat_id, "nome": nome, "ordem": ordem}, metodo="POST")
-        except Exception:
-            pass
-        if eh_bebida:
-            _sincronizar_mapa_categorias_bebidas()
+    enviar_para_nuvem()
     return cat_id
 
 
 def atualizar_categoria(categoria_id, novo_nome, nova_ordem=None, eh_bebida=None):
     with get_connection() as conn:
-        campos = ["nome=?"]
-        params = [novo_nome]
-        payload = {"nome": novo_nome}
+        dados = {"nome": novo_nome}
         if nova_ordem is not None:
-            campos.append("ordem=?")
-            params.append(nova_ordem)
-            payload["ordem"] = nova_ordem
+            dados["ordem"] = nova_ordem
+        conn.execute(f"UPDATE categorias SET {', '.join(c + '=?' for c in dados)} WHERE id=?", (*dados.values(), categoria_id))
+        enfileirar(conn, "categorias", "PATCH", dados, f"id=eq.{categoria_id}")
         if eh_bebida is not None:
-            campos.append("eh_bebida=?")
-            params.append(int(eh_bebida))
-            # Supabase 'categorias' NÃO possui coluna eh_bebida. Não adicionar ao payload de 'categorias'.
-        params.append(categoria_id)
-        sql = f"UPDATE categorias SET {', '.join(campos)} WHERE id=?"
-        conn.execute(sql, tuple(params))
-        conn.commit()
-
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        # Sincroniza nome e ordem com a tabela categorias no Supabase
-        sincronizar_item_supabase_async("categorias", payload, metodo="PATCH", query_params=f"id=eq.{categoria_id}")
-    except Exception:
-        pass
-
-    if eh_bebida is not None:
-        _sincronizar_mapa_categorias_bebidas()
+            conn.execute("UPDATE categorias SET eh_bebida=? WHERE id=?", (int(eh_bebida), categoria_id))
+            _gravar_mapa_bebidas(conn, {categoria_id: int(eh_bebida)})
+    enviar_para_nuvem()
 
 
 def atualizar_categoria_eh_bebida(categoria_id: int, eh_bebida: int):
     """Atualiza se a categoria é de bebidas (1) ou lanches/comida (0) e propaga para todos os terminais."""
     with get_connection() as conn:
         conn.execute("UPDATE categorias SET eh_bebida=? WHERE id=?", (int(eh_bebida), categoria_id))
-        conn.commit()
-    _sincronizar_mapa_categorias_bebidas()
+        _gravar_mapa_bebidas(conn, {categoria_id: int(eh_bebida)})
+    enviar_para_nuvem()
 
 
 def contar_produtos_por_categoria(categoria_id: int, apenas_ativos: bool = False) -> int:
@@ -770,13 +797,9 @@ def contar_produtos_por_categoria(categoria_id: int, apenas_ativos: bool = False
 def remover_categoria(categoria_id: int):
     with get_connection() as conn:
         conn.execute("DELETE FROM categorias WHERE id=?", (categoria_id,))
-        conn.commit()
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("categorias", None, metodo="DELETE", query_params=f"id=eq.{categoria_id}")
-    except Exception:
-        pass
-    _sincronizar_mapa_categorias_bebidas()
+        enfileirar(conn, "categorias", "DELETE", query=f"id=eq.{categoria_id}")
+        _gravar_mapa_bebidas(conn, {categoria_id: None})
+    enviar_para_nuvem()
 
 
 def get_categoria_por_nome(nome):
@@ -805,12 +828,8 @@ def adicionar_adicional(nome, preco):
             (nome, preco)
         )
         adic_id = cur.lastrowid
-    if adic_id:
-        try:
-            from services.supabase_sync import sincronizar_item_supabase_async
-            sincronizar_item_supabase_async("adicionais", {"id": adic_id, "nome": nome, "preco": preco, "ativo": 1}, metodo="POST")
-        except Exception:
-            pass
+        enfileirar(conn, "adicionais", "POST", {"id": adic_id, "nome": nome, "preco": preco, "ativo": 1})
+    enviar_para_nuvem()
     return adic_id
 
 
@@ -820,21 +839,15 @@ def atualizar_adicional(adicional_id, nome, preco, ativo=1):
             "UPDATE adicionais SET nome=?, preco=?, ativo=? WHERE id=?",
             (nome, preco, ativo, adicional_id)
         )
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("adicionais", {"nome": nome, "preco": preco, "ativo": ativo}, metodo="PATCH", query_params=f"id=eq.{adicional_id}")
-    except Exception:
-        pass
+        enfileirar(conn, "adicionais", "PATCH", {"nome": nome, "preco": preco, "ativo": ativo}, f"id=eq.{adicional_id}")
+    enviar_para_nuvem()
 
 
 def remover_adicional(adicional_id: int):
     with get_connection() as conn:
         conn.execute("DELETE FROM adicionais WHERE id=?", (adicional_id,))
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("adicionais", None, metodo="DELETE", query_params=f"id=eq.{adicional_id}")
-    except Exception:
-        pass
+        enfileirar(conn, "adicionais", "DELETE", None, f"id=eq.{adicional_id}")
+    enviar_para_nuvem()
 
 
 # ── Taxas de Entrega ──────────────────────────────────────────────────────────
@@ -856,12 +869,8 @@ def adicionar_taxa(valor, label, ativo=1):
             (valor, label, ativo, ordem)
         )
         taxa_id = cur.lastrowid
-    if taxa_id:
-        try:
-            from services.supabase_sync import sincronizar_item_supabase_async
-            sincronizar_item_supabase_async("taxas_entrega", {"id": taxa_id, "valor": valor, "label": label, "ativo": ativo, "ordem": ordem}, metodo="POST")
-        except Exception:
-            pass
+        enfileirar(conn, "taxas_entrega", "POST", {"id": taxa_id, "valor": valor, "label": label, "ativo": ativo, "ordem": ordem})
+    enviar_para_nuvem()
     return taxa_id
 
 
@@ -871,21 +880,15 @@ def atualizar_taxa(taxa_id, valor, label, ativo=1):
             "UPDATE taxas_entrega SET valor=?, label=?, ativo=? WHERE id=?",
             (valor, label, ativo, taxa_id)
         )
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("taxas_entrega", {"valor": valor, "label": label, "ativo": ativo}, metodo="PATCH", query_params=f"id=eq.{taxa_id}")
-    except Exception:
-        pass
+        enfileirar(conn, "taxas_entrega", "PATCH", {"valor": valor, "label": label, "ativo": ativo}, f"id=eq.{taxa_id}")
+    enviar_para_nuvem()
 
 
 def remover_taxa(taxa_id):
     with get_connection() as conn:
         conn.execute("DELETE FROM taxas_entrega WHERE id=?", (taxa_id,))
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("taxas_entrega", None, metodo="DELETE", query_params=f"id=eq.{taxa_id}")
-    except Exception:
-        pass
+        enfileirar(conn, "taxas_entrega", "DELETE", None, f"id=eq.{taxa_id}")
+    enviar_para_nuvem()
 
 
 # ── Pedidos ───────────────────────────────────────────────────────────────────
@@ -893,7 +896,12 @@ def remover_taxa(taxa_id):
 def proximo_numero_pedido():
     with get_connection() as conn:
         row = conn.execute("SELECT MAX(numero) as m FROM pedidos").fetchone()
-        return (row["m"] or 0) + 1
+        local = row["m"] or 0
+    try:
+        from services.supabase_sync import get_ultimo_numero_nuvem
+        return max(local, get_ultimo_numero_nuvem()) + 1
+    except Exception:
+        return local + 1
 
 
 def salvar_pedido(pedido: dict, itens: list) -> int:
@@ -969,15 +977,7 @@ def salvar_pedido(pedido: dict, itens: list) -> int:
             ))
 
     # Sincronização em segundo plano com Supabase Cloud (não bloqueia a thread do caixa)
-    try:
-        from services.supabase_sync import enviar_pedido_supabase_async
-        pedido_sync = dict(pedido)
-        pedido_sync["numero_pedido"] = numero
-        pedido_sync["id_local"] = pedido_id
-        pedido_sync["endereco_num"] = pedido.get("numero", "")
-        enviar_pedido_supabase_async(pedido_sync, itens)
-    except Exception:
-        pass
+    enviar_para_nuvem()
 
     return pedido_id
 
@@ -997,7 +997,8 @@ def get_pedido_com_itens(pedido_id: int):
             return None, []
         pedido = dict(row)
         itens = [dict(r) for r in conn.execute(
-            "SELECT * FROM itens_pedido WHERE pedido_id=?", (pedido_id,)
+            "SELECT ip.*, COALESCE(c.eh_bebida, 0) AS eh_bebida FROM itens_pedido ip "
+            "LEFT JOIN categorias c ON c.nome = ip.categoria WHERE ip.pedido_id=? ORDER BY ip.id", (pedido_id,)
         ).fetchall()]
     return pedido, itens
 
@@ -1014,149 +1015,11 @@ def excluir_pedido(pedido_id: int) -> bool:
             pass
         conn.execute("DELETE FROM itens_pedido WHERE pedido_id=?", (pedido_id,))
         conn.execute("DELETE FROM pedidos WHERE id=?", (pedido_id,))
-
-    if supabase_id:
-        try:
-            from services.supabase_sync import sincronizar_item_supabase_async
-            sincronizar_item_supabase_async("itens_pedido", dados=None, metodo="DELETE", query_params=f"pedido_id=eq.{supabase_id}")
-            sincronizar_item_supabase_async("pedidos", dados=None, metodo="DELETE", query_params=f"id=eq.{supabase_id}")
-        except Exception:
-            pass
+        if supabase_id:
+            enfileirar(conn, "itens_pedido", "DELETE", query=f"pedido_id=eq.{supabase_id}")
+            enfileirar(conn, "pedidos", "DELETE", query=f"id=eq.{supabase_id}")
+    enviar_para_nuvem()
     return True
-
-
-# ── KDS (Kitchen Display System) - Controle de Cozinha ────────────────────────
-
-def listar_pedidos_kds(incluir_finalizados: bool = False, limit: int = 50):
-    """
-    Retorna os pedidos para o painel KDS da cozinha.
-    Por padrão retorna apenas pendente e preparando.
-    Inclui os itens agregados para montagem instantânea dos cards.
-    """
-    with get_connection() as conn:
-        q = """
-            SELECT p.*,
-                   GROUP_CONCAT(
-                       ip.quantidade || 'x ' || ip.nome ||
-                       CASE WHEN ip.observacao != '' THEN ' (' || ip.observacao || ')' ELSE '' END,
-                       ' || '
-                   ) as itens_resumo
-            FROM pedidos p
-            LEFT JOIN itens_pedido ip ON ip.pedido_id = p.id
-        """
-        if not incluir_finalizados:
-            q += " WHERE COALESCE(p.status_preparo, 'pendente') IN ('pendente', 'preparando') "
-        else:
-            q += " WHERE (COALESCE(p.status_preparo, 'pendente') IN ('pendente', 'preparando', 'pronto') OR p.criado_em >= date('now', '-7 days')) "
-
-        q += """
-            GROUP BY p.id
-            ORDER BY
-                CASE COALESCE(p.status_preparo, 'pendente')
-                    WHEN 'pendente' THEN 1
-                    WHEN 'preparando' THEN 2
-                    WHEN 'pronto' THEN 3
-                    ELSE 4
-                END ASC,
-                COALESCE(datetime(p.criado_em), p.criado_em) ASC
-            LIMIT ?
-        """
-        rows = conn.execute(q, (limit,)).fetchall()
-        pedidos = []
-        for r in rows:
-            p = dict(r)
-            # Puxar itens detalhados com categoria para destaque visual
-            itens_rows = conn.execute("""
-                SELECT ip.*, COALESCE(c.eh_bebida, 0) as eh_bebida
-                FROM itens_pedido ip
-                LEFT JOIN produtos pr ON pr.id = ip.produto_id
-                LEFT JOIN categorias c ON c.id = pr.categoria_id
-                WHERE ip.pedido_id = ?
-            """, (p["id"],)).fetchall()
-            p["itens"] = [dict(it) for it in itens_rows]
-            pedidos.append(p)
-        return pedidos
-
-
-def atualizar_status_preparo_pedido(pedido_id: int, novo_status: str) -> bool:
-    """
-    Atualiza o status de preparo do pedido:
-      'pendente'   -> Na fila da cozinha
-      'preparando' -> Chapeiro/Cozinha começou a montar
-      'pronto'     -> Finalizado na cozinha, pronto para entrega/balcão
-      'entregue'   -> Despachado/Entregue ao motoboy ou cliente
-    """
-    status_validos = ("pendente", "preparando", "pronto", "entregue")
-    if novo_status not in status_validos:
-        novo_status = "pendente"
-
-    supabase_id = None
-    with get_connection() as conn:
-        row = conn.execute("SELECT supabase_id FROM pedidos WHERE id=?", (pedido_id,)).fetchone()
-        if row and "supabase_id" in row.keys():
-            supabase_id = row["supabase_id"]
-        conn.execute("UPDATE pedidos SET status_preparo=? WHERE id=?", (novo_status, pedido_id))
-        conn.commit()
-
-    if supabase_id:
-        try:
-            from services.supabase_sync import sincronizar_item_supabase_async
-            sincronizar_item_supabase_async(
-                "pedidos",
-                {"status_preparo": novo_status},
-                metodo="PATCH",
-                query_params=f"id=eq.{supabase_id}"
-            )
-        except Exception:
-            pass
-    return True
-
-
-def limpar_fila_kds() -> int:
-    """
-    Marca todos os pedidos atualmente em fila ('pendente' ou 'preparando')
-    como 'entregue' para limpar a tela da cozinha.
-    """
-    with get_connection() as conn:
-        cur = conn.execute("UPDATE pedidos SET status_preparo = 'entregue' WHERE COALESCE(status_preparo, 'pendente') IN ('pendente', 'preparando')")
-        conn.commit()
-        return cur.rowcount
-
-
-def listar_pedidos_kds_finalizados(limit: int = 50) -> list[dict]:
-    """
-    Retorna os pedidos recentemente finalizados ('pronto', 'entregue') para
-    a aba de consulta rápida e recuperação/reabertura em caso de encerramento acidental.
-    """
-    with get_connection() as conn:
-        q = """
-            SELECT p.*,
-                   GROUP_CONCAT(
-                       ip.quantidade || 'x ' || ip.nome ||
-                       CASE WHEN ip.observacao != '' THEN ' (' || ip.observacao || ')' ELSE '' END,
-                       ' || '
-                   ) as itens_resumo
-            FROM pedidos p
-            LEFT JOIN itens_pedido ip ON ip.pedido_id = p.id
-            WHERE p.status_preparo IN ('pronto', 'entregue')
-            GROUP BY p.id
-            ORDER BY COALESCE(datetime(p.criado_em), p.criado_em) DESC, p.id DESC
-            LIMIT ?
-        """
-        rows = conn.execute(q, (limit,)).fetchall()
-        pedidos = []
-        for r in rows:
-            p = dict(r)
-            itens_rows = conn.execute("""
-                SELECT ip.*, COALESCE(c.eh_bebida, 0) as eh_bebida
-                FROM itens_pedido ip
-                LEFT JOIN produtos pr ON pr.id = ip.produto_id
-                LEFT JOIN categorias c ON c.id = pr.categoria_id
-                WHERE ip.pedido_id = ?
-            """, (p["id"],)).fetchall()
-            p["itens"] = [dict(it) for it in itens_rows]
-            pedidos.append(p)
-        return pedidos
 
 
 # ── Gestão de Despesas e Custos Operacionais ─────────────────────────────
@@ -1184,20 +1047,7 @@ def salvar_despesa(tipo_categoria: str, descricao: str, valor: float,
         despesa_id = cur.lastrowid
         conn.commit()
 
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        payload = {
-            "tipo_categoria": tipo_categoria,
-            "descricao": descricao,
-            "numero_nf": numero_nf,
-            "valor": float(valor or 0.0),
-            "data_pagamento": data_limpa,
-            "observacoes": observacoes
-        }
-        sincronizar_item_supabase_async("despesas", payload, metodo="POST")
-    except Exception:
-        pass
-
+    enviar_para_nuvem()
     return despesa_id
 
 
@@ -1209,14 +1059,9 @@ def excluir_despesa(despesa_id: int) -> bool:
         if row and "supabase_id" in row.keys():
             supabase_id = row["supabase_id"]
         conn.execute("DELETE FROM despesas WHERE id=?", (despesa_id,))
-        conn.commit()
-
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        param = f"id=eq.{supabase_id}" if supabase_id else f"id=eq.{despesa_id}"
-        sincronizar_item_supabase_async("despesas", dados=None, metodo="DELETE", query_params=param)
-    except Exception:
-        pass
+        if supabase_id:  # Sem id da nuvem, ela nunca subiu. O id local é outro número e apagaria a despesa errada
+            enfileirar(conn, "despesas", "DELETE", query=f"id=eq.{supabase_id}")
+    enviar_para_nuvem()
 
     return True
 
@@ -1256,7 +1101,6 @@ def salvar_despesas_em_lote(lista_despesas: list[dict], nome_arquivo: str = "") 
     nome_arq_limpo = (nome_arquivo or "").strip()
 
     params = []
-    payload_supabase = []
 
     for d in lista_despesas:
         data_limpa = str(d.get("data_pagamento") or "").strip()[:10]
@@ -1270,17 +1114,6 @@ def salvar_despesas_em_lote(lista_despesas: list[dict], nome_arquivo: str = "") 
             cat, desc, nf, val, data_limpa, obs, lote_id, nome_arq_limpo
         ))
 
-        payload_supabase.append({
-            "tipo_categoria": cat,
-            "descricao": desc,
-            "numero_nf": nf,
-            "valor": val,
-            "data_pagamento": data_limpa,
-            "observacoes": obs,
-            "importacao_lote_id": lote_id,
-            "nome_arquivo_origem": nome_arq_limpo
-        })
-
     with get_connection() as conn:
         conn.executemany("""
             INSERT INTO despesas
@@ -1291,12 +1124,7 @@ def salvar_despesas_em_lote(lista_despesas: list[dict], nome_arquivo: str = "") 
 
     qtd = len(params)
 
-    # Sincronização assíncrona do lote com Supabase
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("despesas", payload_supabase, metodo="POST")
-    except Exception:
-        pass
+    enviar_para_nuvem()
 
     return qtd, lote_id
 
@@ -1311,14 +1139,9 @@ def reverter_importacao_lote(lote_id: str) -> int:
 
     with get_connection() as conn:
         cur = conn.execute("DELETE FROM despesas WHERE importacao_lote_id=?", (lote_id,))
-        conn.commit()
         removidos = cur.rowcount
-
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("despesas", dados=None, metodo="DELETE", query_params=f"importacao_lote_id=eq.{lote_id}")
-    except Exception:
-        pass
+        enfileirar(conn, "despesas", "DELETE", query=f"importacao_lote_id=eq.{lote_id}")
+    enviar_para_nuvem()
 
     return removidos
 
@@ -1735,12 +1558,8 @@ def adicionar_observacao_padrao(texto):
             (texto,)
         )
         obs_id = cur.lastrowid
-    if obs_id:
-        try:
-            from services.supabase_sync import sincronizar_item_supabase_async
-            sincronizar_item_supabase_async("observacoes_padrao", {"id": obs_id, "texto": texto, "ativo": 1}, metodo="POST")
-        except Exception:
-            pass
+        enfileirar(conn, "observacoes_padrao", "POST", {"id": obs_id, "texto": texto, "ativo": 1})
+    enviar_para_nuvem()
     return obs_id
 
 
@@ -1750,21 +1569,15 @@ def atualizar_observacao_padrao(obs_id, texto, ativo=1):
             "UPDATE observacoes_padrao SET texto=?, ativo=? WHERE id=?",
             (texto, ativo, obs_id)
         )
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("observacoes_padrao", {"texto": texto, "ativo": ativo}, metodo="PATCH", query_params=f"id=eq.{obs_id}")
-    except Exception:
-        pass
+        enfileirar(conn, "observacoes_padrao", "PATCH", {"texto": texto, "ativo": ativo}, f"id=eq.{obs_id}")
+    enviar_para_nuvem()
 
 
 def remover_observacao_padrao(obs_id):
     with get_connection() as conn:
         conn.execute("DELETE FROM observacoes_padrao WHERE id=?", (obs_id,))
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("observacoes_padrao", None, metodo="DELETE", query_params=f"id=eq.{obs_id}")
-    except Exception:
-        pass
+        enfileirar(conn, "observacoes_padrao", "DELETE", None, f"id=eq.{obs_id}")
+    enviar_para_nuvem()
 
 
 # ── Ruas de Dois Irmãos e GeoJSON ─────────────────────────────────────────────
@@ -2085,6 +1898,7 @@ def cadastrar_rua_se_inedita(nome: str, bairro: str = "", taxa: float = 0.0) -> 
                             "UPDATE ruas SET bairro = ?, taxa = ? WHERE id = ?",
                             (novo_bairro, nova_taxa, r_dict["id"])
                         )
+                        enfileirar(conn, "ruas", "PATCH", {"bairro": novo_bairro, "taxa": nova_taxa}, f"id=eq.{r_dict['id']}")
                         r_dict["bairro"] = novo_bairro
                         r_dict["taxa"] = nova_taxa
                     except Exception:
@@ -2113,6 +1927,7 @@ def cadastrar_rua_se_inedita(nome: str, bairro: str = "", taxa: float = 0.0) -> 
                 "taxa": taxa_val,
                 "ativo": 1
             }
+            enfileirar(conn, "ruas", "POST", nova_rua)
         except Exception:
             # Caso ocorra conflito
             row = conn.execute("SELECT * FROM ruas WHERE nome = ?", (nome_formatado,)).fetchone()
@@ -2127,11 +1942,7 @@ def cadastrar_rua_se_inedita(nome: str, bairro: str = "", taxa: float = 0.0) -> 
     except Exception:
         pass
 
-    try:
-        from services.supabase_sync import sincronizar_item_supabase_async
-        sincronizar_item_supabase_async("ruas", nova_rua, metodo="POST")
-    except Exception:
-        pass
+    enviar_para_nuvem()
 
     # Disparar atualização nos ouvintes de UI
     _notificar_ruas_modificadas()
@@ -2165,45 +1976,28 @@ def _remover_prefixo_generico(norm_rua: str) -> str:
 
 def obter_historico_endereco(rua: str, numero: str) -> dict | None:
     """
-    Busca o histórico de taxa e bairro para a combinação exata de Rua + Número.
-    Utiliza correspondência direta (COLLATE NOCASE), Title Case e normalização de via.
+    Última taxa (maior que zero) e bairro usados na combinação exata de Rua + Número.
+    Procura primeiro nos pedidos, que incluem os baixados da nuvem (vendas de outros caixas),
+    e depois em historico_enderecos. A rua é comparada sem acentos, caixa ou prefixo ('Rua', 'Av.').
     """
-    rua_clean = (rua or "").strip()
     num_clean = (numero or "").strip()
-    if not rua_clean or not num_clean:
+    rua_busca = _remover_prefixo_generico(normalizar_rua_para_comparacao((rua or "").strip()))
+    if not rua_busca or not num_clean:
         return None
 
+    consultas = (
+        """SELECT endereco_rua AS rua, endereco_num AS numero, endereco_bairro AS bairro,
+                  taxa_entrega AS taxa_frete, criado_em AS atualizado_em
+           FROM pedidos WHERE TRIM(endereco_num) = ? COLLATE NOCASE AND taxa_entrega > 0
+           ORDER BY COALESCE(datetime(criado_em), criado_em) DESC, id DESC""",
+        """SELECT * FROM historico_enderecos WHERE numero = ? COLLATE NOCASE AND taxa_frete > 0
+           ORDER BY atualizado_em DESC, id DESC""",
+    )
     with get_connection() as conn:
-        # 1. Busca direta (case-insensitive via COLLATE NOCASE)
-        row = conn.execute(
-            "SELECT * FROM historico_enderecos WHERE rua = ? AND numero = ? ORDER BY id DESC LIMIT 1",
-            (rua_clean, num_clean)
-        ).fetchone()
-        if row:
-            return dict(row)
-
-        # 2. Busca com Title Case formatado
-        rua_fmt = formatar_nome_rua(rua_clean)
-        if rua_fmt.lower() != rua_clean.lower():
-            row = conn.execute(
-                "SELECT * FROM historico_enderecos WHERE rua = ? AND numero = ? ORDER BY id DESC LIMIT 1",
-                (rua_fmt, num_clean)
-            ).fetchone()
-            if row:
-                return dict(row)
-
-        # 3. Busca por equivalência normalizada (sem acentos e tolerante a omissão de prefixo)
-        norm_busca = normalizar_rua_para_comparacao(rua_clean)
-        norm_busca_sem_pref = _remover_prefixo_generico(norm_busca)
-        rows = conn.execute(
-            "SELECT * FROM historico_enderecos WHERE numero = ? ORDER BY id DESC",
-            (num_clean,)
-        ).fetchall()
-        for r in rows:
-            norm_r = normalizar_rua_para_comparacao(r["rua"])
-            if norm_r == norm_busca or _remover_prefixo_generico(norm_r) == norm_busca_sem_pref:
-                return dict(r)
-
+        for sql in consultas:
+            for r in conn.execute(sql, (num_clean,)):
+                if _remover_prefixo_generico(normalizar_rua_para_comparacao(r["rua"] or "")) == rua_busca:
+                    return dict(r)
     return None
 
 

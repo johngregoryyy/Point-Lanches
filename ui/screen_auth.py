@@ -5,11 +5,12 @@ import threading
 import customtkinter as ctk
 from version import __version__
 from config import (
-    COR_PRIMARIA, COR_PRIMARIA_HVR, COR_VERDE, COR_VERDE_HVR,
-    COR_VERMELHO, COR_CINZA_BARRA, COR_TEXTO, COR_TEXTO_SUAVE,
-    COR_AZUL_POINT, COR_CINZA_CARD
+    COR_AZUL_POINT, COR_BORDA, COR_CINZA_BARRA, COR_DESTAQUE, COR_FUNDO, COR_NEUTRO, COR_NEUTRO_HVR,
+    COR_PRIMARIA, COR_PRIMARIA_HVR, COR_TEXTO, COR_TEXTO_FRACO, COR_TEXTO_SUAVE, COR_VERDE_TXT,
+    COR_VERMELHO_TXT,
 )
 from services.supabase_auth import auth_manager
+from ui.tema import divisor, icone
 
 
 class ScreenAuth(ctk.CTkToplevel):
@@ -26,7 +27,10 @@ class ScreenAuth(ctk.CTkToplevel):
         self._on_success = on_success
         self._on_offline = on_offline
 
-        self.geometry("440x510")
+        # Login vencido: explica o motivo e quantos pedidos esperam
+        self._aviso = self._texto_login_vencido() if auth_manager.sessao_vencida else ""
+        self._altura = 560 if self._aviso else 510
+        self.geometry(f"440x{self._altura}")
         self.resizable(False, False)
         self.attributes("-topmost", True)
         self.protocol("WM_DELETE_WINDOW", self._acao_offline)
@@ -42,58 +46,48 @@ class ScreenAuth(ctk.CTkToplevel):
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
         x = max(0, (sw - 440) // 2)
-        y = max(0, (sh - 510) // 2)
+        y = max(0, (sh - self._altura) // 2)
         self.geometry(f"+{x}+{y}")
 
-    def _build_ui(self):
-        self.configure(fg_color="#0F1218")
+    @staticmethod
+    def _texto_login_vencido() -> str:
+        texto = "Seu login venceu. Entre de novo para voltar a sincronizar."
+        try:
+            from database.db import get_connection
+            n = get_connection().execute("SELECT COUNT(*) FROM pedidos WHERE supabase_id IS NULL").fetchone()[0]
+            if n:
+                texto += f"\n{n} {'pedido guardado' if n == 1 else 'pedidos guardados'} neste PC."
+        except Exception:
+            pass
+        return texto
 
-        card = ctk.CTkFrame(self, fg_color=COR_CINZA_BARRA, corner_radius=14, border_width=1, border_color="#1E293B")
+    def _build_ui(self):
+        self.configure(fg_color=COR_FUNDO)
+
+        card = ctk.CTkFrame(self, fg_color=COR_CINZA_BARRA, corner_radius=14, border_width=1, border_color=COR_BORDA)
         card.pack(fill="both", expand=True, padx=16, pady=14)
 
         # ── Logo & Cabeçalho ──
         logo_frame = ctk.CTkFrame(card, fg_color="transparent")
-        logo_frame.pack(pady=(12, 2))
+        logo_frame.pack(pady=(26, 2))
+
+        for texto, cor in (("Point", COR_TEXTO), (" Lanches", COR_AZUL_POINT)):
+            ctk.CTkLabel(logo_frame, text=texto, font=ctk.CTkFont(size=28, weight="bold"), text_color=cor).pack(side="left")
 
         ctk.CTkLabel(
-            logo_frame, text="🍔 POINT",
-            font=ctk.CTkFont(size=20, weight="bold"),
-            text_color=COR_PRIMARIA
-        ).pack(side="left")
-
-        ctk.CTkLabel(
-            logo_frame, text=" LANCHES",
-            font=ctk.CTkFont(size=20, weight="bold", slant="italic"),
-            text_color=COR_AZUL_POINT
-        ).pack(side="left")
-
-        ctk.CTkLabel(
-            card, text=f"Sistema de Pedidos • v{__version__}",
-            font=ctk.CTkFont(size=10, weight="bold"),
-            text_color="#64748B"
-        ).pack(pady=(0, 6))
-
-        ctk.CTkLabel(
-            card, text="Acesso à Nuvem (Supabase)",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=COR_TEXTO
-        ).pack(pady=(0, 1))
-
-        ctk.CTkLabel(
-            card, text="Informe suas credenciais ou continue em modo local.",
-            font=ctk.CTkFont(size=11),
-            text_color=COR_TEXTO_SUAVE
-        ).pack(pady=(0, 10))
+            card, text=self._aviso or "Entre para sincronizar com a nuvem", font=ctk.CTkFont(size=13), wraplength=370,
+            text_color=COR_DESTAQUE if self._aviso else COR_TEXTO_SUAVE
+        ).pack(pady=(0, 18))
 
         # ── Campos de Entrada ──
         form_frame = ctk.CTkFrame(card, fg_color="transparent")
         form_frame.pack(fill="x", padx=20)
 
-        ctk.CTkLabel(form_frame, text="E-mail de Acesso", font=ctk.CTkFont(size=11, weight="bold"), text_color=COR_TEXTO_SUAVE).pack(anchor="w", pady=(0, 2))
+        ctk.CTkLabel(form_frame, text="E-mail", font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE).pack(anchor="w", pady=(0, 2))
         self._email_entry = ctk.CTkEntry(
-            form_frame, height=34, font=ctk.CTkFont(size=12),
+            form_frame, height=38, font=ctk.CTkFont(size=13),
             placeholder_text="caixa@pointlanches.com",
-            fg_color="#1E2430", border_color="#334155"
+            border_color=COR_BORDA
         )
         self._email_entry.pack(fill="x", pady=(0, 8))
 
@@ -102,23 +96,23 @@ class ScreenAuth(ctk.CTkToplevel):
         if email_salvo:
             self._email_entry.insert(0, email_salvo)
 
-        ctk.CTkLabel(form_frame, text="Senha", font=ctk.CTkFont(size=11, weight="bold"), text_color=COR_TEXTO_SUAVE).pack(anchor="w", pady=(0, 2))
+        ctk.CTkLabel(form_frame, text="Senha", font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE).pack(anchor="w", pady=(0, 2))
 
         senha_box = ctk.CTkFrame(form_frame, fg_color="transparent")
         senha_box.pack(fill="x", pady=(0, 4))
 
         self._senha_entry = ctk.CTkEntry(
-            senha_box, height=34, font=ctk.CTkFont(size=12),
+            senha_box, height=38, font=ctk.CTkFont(size=13),
             show="*", placeholder_text="Digite sua senha",
-            fg_color="#1E2430", border_color="#334155"
+            border_color=COR_BORDA
         )
         self._senha_entry.pack(side="left", fill="x", expand=True)
         self._senha_entry.bind("<Return>", lambda e: self._executar_login())
 
         self._btn_olho = ctk.CTkButton(
-            senha_box, text="👁", width=34, height=34,
+            senha_box, text="", image=icone("olho", 15, COR_TEXTO_SUAVE), width=38, height=38,
             font=ctk.CTkFont(size=13),
-            fg_color="#1E2430", hover_color="#334155",
+            fg_color=COR_NEUTRO, hover_color=COR_NEUTRO_HVR,
             command=self._toggle_ver_senha
         )
         self._btn_olho.pack(side="left", padx=(5, 0))
@@ -128,7 +122,7 @@ class ScreenAuth(ctk.CTkToplevel):
         self._check_lembrar = ctk.CTkCheckBox(
             form_frame, text="Lembrar login neste computador",
             variable=self._lembrar_var,
-            font=ctk.CTkFont(size=11),
+            font=ctk.CTkFont(size=12), checkbox_width=20, checkbox_height=20,
             text_color=COR_TEXTO_SUAVE,
             checkmark_color=COR_TEXTO,
             fg_color=COR_PRIMARIA
@@ -138,13 +132,13 @@ class ScreenAuth(ctk.CTkToplevel):
         # ── Label de Status / Erro ──
         self._status_lbl = ctk.CTkLabel(
             card, text="", font=ctk.CTkFont(size=11, weight="bold"),
-            text_color=COR_VERMELHO, wraplength=340
+            text_color=COR_VERMELHO_TXT, wraplength=340
         )
         self._status_lbl.pack(pady=(0, 4))
 
         # ── Botão Conectar Nuvem ──
         self._btn_login = ctk.CTkButton(
-            card, text="🚀  Conectar à Nuvem", height=38,
+            card, text="Entrar", height=42,
             font=ctk.CTkFont(size=13, weight="bold"),
             fg_color=COR_PRIMARIA, hover_color=COR_PRIMARIA_HVR,
             corner_radius=8, command=self._executar_login
@@ -154,19 +148,22 @@ class ScreenAuth(ctk.CTkToplevel):
         # ── Divisor OU ──
         div_frame = ctk.CTkFrame(card, fg_color="transparent")
         div_frame.pack(fill="x", padx=24, pady=2)
-        ctk.CTkFrame(div_frame, height=1, fg_color="#334155").pack(side="left", fill="x", expand=True)
-        ctk.CTkLabel(div_frame, text="  ou  ", font=ctk.CTkFont(size=10), text_color="#64748B").pack(side="left")
-        ctk.CTkFrame(div_frame, height=1, fg_color="#334155").pack(side="left", fill="x", expand=True)
+        divisor(div_frame).pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(div_frame, text="  ou  ", font=ctk.CTkFont(size=10), text_color=COR_TEXTO_FRACO).pack(side="left")
+        divisor(div_frame).pack(side="left", fill="x", expand=True)
 
         # ── Botão Continuar Offline ──
         self._btn_offline = ctk.CTkButton(
-            card, text="📴  Continuar Offline (Banco Local)", height=34,
+            card, text="Continuar offline", height=40,
             font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color="#1E293B", hover_color="#334155",
+            fg_color=COR_NEUTRO, hover_color=COR_NEUTRO_HVR,
             text_color=COR_TEXTO_SUAVE,
             corner_radius=8, command=self._acao_offline
         )
         self._btn_offline.pack(fill="x", padx=20, pady=(4, 10))
+        ctk.CTkLabel(
+            card, text=f"v{__version__}", font=ctk.CTkFont(size=11), text_color=COR_TEXTO_FRACO
+        ).pack(side="bottom", pady=(0, 8))
 
         # Foco inicial
         if email_salvo:
@@ -186,11 +183,11 @@ class ScreenAuth(ctk.CTkToplevel):
         senha = self._senha_entry.get()
 
         if not email or not senha:
-            self._status_lbl.configure(text="⚠️ Informe e-mail e senha para conectar.", text_color=COR_VERMELHO)
+            self._status_lbl.configure(text="Informe e-mail e senha para conectar.", text_color=COR_VERMELHO_TXT)
             return
 
         self._processando = True
-        self._btn_login.configure(state="disabled", text="Autenticando no Supabase...")
+        self._btn_login.configure(state="disabled", text="Entrando...")
         self._status_lbl.configure(text="Conectando à nuvem segura...", text_color=COR_AZUL_POINT)
 
         def _worker():
@@ -209,13 +206,13 @@ class ScreenAuth(ctk.CTkToplevel):
 
     def _pos_login(self, sucesso: bool, msg: str):
         self._processando = False
-        self._btn_login.configure(state="normal", text="🚀  Conectar à Nuvem")
+        self._btn_login.configure(state="normal", text="Entrar")
 
         if sucesso:
-            self._status_lbl.configure(text="✅ Conectado com sucesso!", text_color=COR_VERDE)
+            self._status_lbl.configure(text="Conectado com sucesso!", text_color=COR_VERDE_TXT)
             self.after(350, self._concluir_sucesso)
         else:
-            self._status_lbl.configure(text=f"❌ {msg}", text_color=COR_VERMELHO)
+            self._status_lbl.configure(text=f"{msg}", text_color=COR_VERMELHO_TXT)
 
     def _concluir_sucesso(self):
         try:

@@ -196,17 +196,22 @@ def seed_ruas_if_empty():
     importar_ruas_geojson()
 
 
+def desativar_extras_legado():
+    """Desativa produtos da categoria legada "Extras"."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE produtos SET ativo=0 WHERE categoria_id IN "
+            "(SELECT id FROM categorias WHERE LOWER(nome)='extras')"
+        )
+
+
 def run_all_seeds():
-    """Ponto único de chamada para popular tudo."""
+    """Popula o cardápio de fábrica (uso manual/testes). O app NÃO chama isto ao abrir."""
     seed_if_empty()
     seed_bebidas_if_missing()
     seed_adicionais_if_empty()
     seed_taxas_if_empty()
     seed_observacoes_if_empty()
     seed_ruas_if_empty()
-    with get_connection() as conn:
-        conn.execute(
-            "UPDATE produtos SET ativo=0 WHERE categoria_id IN "
-            "(SELECT id FROM categorias WHERE LOWER(nome)='extras')"
-        )
+    desativar_extras_legado()
 

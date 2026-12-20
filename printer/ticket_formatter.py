@@ -160,6 +160,25 @@ def _is_bebida(item: dict) -> bool:
     return any(p in nome for p in palavras)
 
 
+def pedido_do_banco_para_ticket(p: dict) -> dict:
+    """Converte uma linha da tabela 'pedidos' (endereco_rua, endereco_num...) para as chaves de formatar_ticket."""
+    return {
+        "cliente_nome": p.get("cliente_nome") or "",
+        "cliente_fone": p.get("cliente_fone") or "",
+        "rua":          p.get("endereco_rua") or "",
+        "numero":       str(p.get("endereco_num") or ""),
+        "complemento":  p.get("endereco_comp") or "",
+        "bairro":       p.get("endereco_bairro") or "",
+        "referencia":   p.get("endereco_ref") or "",
+        "subtotal":     p.get("subtotal") or 0,
+        "taxa_entrega": p.get("taxa_entrega") or 0,
+        "total":        p.get("total") or 0,
+        "forma_pgto":   p.get("forma_pgto") or "",
+        "valor_pago":   p.get("valor_pago") or 0,
+        "troco":        p.get("troco") or 0,
+    }
+
+
 def formatar_ticket(pedido: dict, itens: list, numero: int) -> bytes:
     """
     Gera os bytes ESC/POS completos com:
@@ -239,7 +258,7 @@ def formatar_ticket(pedido: dict, itens: list, numero: int) -> bytes:
             nome_i = item.get("nome", "")
             qtd    = item.get("quantidade", 1)
             preco  = item.get("preco_unit", 0.0)
-            obs    = item.get("observacao", "").strip()
+            obs    = (item.get("observacao") or "").strip()
             total_item = qtd * preco
             val_formatado = f"{total_item:.2f}".replace(".", ",")
 
@@ -265,7 +284,7 @@ def formatar_ticket(pedido: dict, itens: list, numero: int) -> bytes:
             qtd = b.get("quantidade", 1)
             nome_b = b.get("nome", "").upper()
             preco_b = b.get("preco_unit", 0.0)
-            obs_b = b.get("observacao", "").strip()
+            obs_b = (b.get("observacao") or "").strip()
             total_b = qtd * preco_b
             val_formatado = f"{total_b:.2f}".replace(".", ",")
 
@@ -301,7 +320,9 @@ def formatar_ticket(pedido: dict, itens: list, numero: int) -> bytes:
     linhas_pgto = []
     forma_upper = forma_pgto.upper()
 
-    if "PIX" in forma_upper:
+    if not forma_upper:
+        linhas_pgto.append("FORMA DE PAGAMENTO NÃO DEFINIDA")
+    elif "PIX" in forma_upper:
         # Se operador marcou 'Pago'
         if "PAGO" in forma_upper and "NÃO" not in forma_upper and "NAO" not in forma_upper or pix_status.lower() == "pago":
             linhas_pgto.append("PAGAMENTO: PIX (PAGO)")

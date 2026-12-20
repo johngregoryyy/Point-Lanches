@@ -2,19 +2,15 @@
 # PointLanches.spec - Arquivo de especificação PyInstaller para Point Lanches
 # =============================================================================
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files
 import sys
 import os
 
 block_cipher = None
 
-# 1. Coleta automática de todos os dados e submódulos do CustomTkinter e pywebview
-# (inclui arquivos JSON de temas, fontes OTF/TTF, assets gráficos e templates webview)
+# 1. Coleta automática de todos os dados e submódulos do CustomTkinter
+# (inclui arquivos JSON de temas, fontes OTF/TTF, assets gráficos)
 datas = collect_data_files('customtkinter')
-try:
-    datas += collect_data_files('webview')
-except Exception:
-    pass
 # Incluir pasta assets com o ícone oficial da aplicação
 datas += [('assets', 'assets')]
 
@@ -45,14 +41,7 @@ hiddenimports = [
     'services',
     'services.updater',
     'openpyxl',
-    'webview',
-    'bottle',
-    'clr_loader',
 ]
-try:
-    hiddenimports += [m for m in collect_submodules('webview') if not m.startswith('webview.platforms.android')]
-except Exception:
-    pass
 
 a = Analysis(
     ['main.py'],

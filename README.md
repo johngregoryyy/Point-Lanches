@@ -12,7 +12,7 @@
 **Sistema Comercial de Ponto de Venda (PDV) e Tele-Entrega de Alta Performance**  
 *Desenvolvido sob medida para operações rápidas de lanchonete, balcão e delivery.*
 
-[Novidades v1.1.9](https://github.com/johngregoryyy/Point-Lanches/releases/tag/v1.1.9) •
+[Versões](https://github.com/johngregoryyy/Point-Lanches/releases) •
 [Instalação](#-instalação-e-execução) •
 [Recursos](#-principais-recursos) •
 [Arquitetura](#-arquitetura-e-tecnologias) •
@@ -26,6 +26,8 @@
 
 O **Point Lanches** é uma solução desktop comercial completa para frente de caixa, lançamento ágil de pedidos e gestão de tele-entrega. Projetado com filosofia **Offline-First**, o sistema garante que o operador continue atendendo e imprimindo comandas normalmente mesmo em momentos de oscilação ou queda total da internet.
 
+**O aplicativo roda localmente** no computador do caixa: telas, impressão e gravação da venda não dependem de servidor. **Só o banco de dados central é online** (Supabase): cada venda é salva primeiro no SQLite local e depois enviada à nuvem em segundo plano. Com login, os dados vêm da nuvem; sem login, o app usa o banco local; se não houver banco local, começa com uma base vazia. Atualizar o programa não altera o banco.
+
 Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistema é otimizado para telas sensíveis ao toque, teclados de balcão e monitores de resolução **1366×768** a **Full HD**, operando com baixíssimo consumo de memória e latência zero de resposta (0ms de travamento de UI).
 
 ---
@@ -35,33 +37,21 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 ### 🍔 1. Cardápio Dinâmico e Regras Inteligentes
 - **Navegação por Categorias:** Filtros ágeis (Xis, Lanches, Bebidas, Porções, Extras) com contadores em tempo real.
 - **Diferenciação Comida vs. Bebida:** Chave seletora por categoria que identifica automaticamente produtos do tipo bebida, suprimindo adicionais e observações rápidas para acelerar o lançamento.
-- **Personalização Ágil & Tecla Enter:** Pop-up com seleção de adicionais múltiplos (+ Bacon, + Queijo, etc.) e observações rápidas dinâmicas. **Novo na v1.2.0:** Pressione `Enter` para confirmar imediatamente o item e enviá-lo ao carrinho sem necessidade do mouse.
+- **Personalização Ágil & Tecla Enter:** Pop-up com seleção de adicionais múltiplos (+ Bacon, + Queijo, etc.) e observações rápidas dinâmicas. **Novo na v1.2.0:** Digite a quantidade e pressione `Enter` (`5` + `Enter` adiciona 5). O `Enter` também avança do cardápio para a entrega, para o pagamento e conclui a venda, conferindo os campos obrigatórios.
 - **Carrinho Lateral Fixo:** Visualização contínua dos itens adicionados, edição de quantidade, remoção rápida e cálculo dinâmico de subtotal.
-
-### 💬 2. WhatsApp Web Integrado Nativo (v1.2.0)
-- **Acesso em 1 Clique em Todo o App:** Botão `💬 Zap` verde disponível na barra superior (`TopBar`) de todas as telas operacionais (Cardápio, Entrega, Pagamento).
-- **Envio e Recepção Completa de Mídia:** Funciona diretamente dentro de uma janela nativa Windows via Microsoft Edge WebView2, suportando envio/recebimento de mensagens de texto, áudios, fotos e vídeos exatamente como o app nativo do WhatsApp.
-- **Sessão Persistente:** O operador escaneia o QR Code apenas na primeira utilização; as sessões e cookies são mantidos automaticamente.
-- **Arquitetura Isolada:** Executado em subprocesso dedicado com inicialização instantânea (`--webview-worker`), garantindo zero impacto ou travamento na velocidade da frente de caixa.
-
-### 👨‍🍳 3. KDS (Kitchen Display System - Painel da Cozinha & Chapeiro)
-- **Fila em Tempo Real Sem Poluição Visual:** A aba `"🔥 Em Produção"` exibe estritamente os pedidos ativos na chapa. Ao concluir, o pedido sai imediatamente da tela de produção.
-- **Aba de Recuperação `"📋 Concluídos / Reabrir"`:** Lista dos pedidos finalizados recentemente com botão `[↩️ Reabrir p/ Chapa]` para retornar a comanda à produção em 1 clique caso encerrada acidentalmente.
-- **Notificação Automática no WhatsApp:** Ao concluir a comanda, o sistema gera automaticamente uma mensagem amigável e personalizada com os dados do pedido (cliente, lanches, endereço de tele, troco e total), copia direto para a Área de Transferência (Clipboard do Windows) e exibe banner com visualização rápida para colar no WhatsApp (`Ctrl+V`).
-- **Semáforo Cronológico:** Cores dinâmicas por tempo de espera (<15m normal em Azul Point, 15-30m alerta em Azul Claro, >30m atrasado em Vermelho).
-- **Destaque de Observações:** Observações de preparo ("Sem cebola", "Ponto da carne") em destaque amarelo chamativo (`#FDE047`).
-- **Diferenciação de Ícones:** Distinção imediata de comidas (🍔) e bebidas (🥤) com reemissão instantânea da comanda na impressora térmica se necessário.
 
 ### 🛵 2. Módulo de Tele-Entrega & Inteligência Geográfica
 - **Base Oficial de Dois Irmãos - RS:** Mais de 60 vias mapeadas e categorizadas (avenidas, travessões, estradas e bairros).
 - **Busca Preditiva com Debounce:** Digitação fluida de endereços com reconhecimento inteligente de abreviações e acrônimos comuns (`sm` → *Av. São Miguel*, `ib` → *Av. Irineu Becker*, `ar` → *Alberto Rübenich*, `poa` → *Porto Alegre*, `25` → *25 de Julho*).
 - **Chips de Taxas Rápidas:** Seleção de valores pré-configurados por bairro ou entrada manual facilitada.
+- **Taxa por Rua e Número:** A taxa vem da última entrega no mesmo endereço exato. Só a rua não define o valor; endereço novo pede a taxa ao operador.
 - **Memória de Entrega:** Preenchimento automático de cliente e telefone com isolamento rigoroso entre pedidos.
 
 ### 💳 3. Checkout e Formas de Pagamento
 - **Múltiplas Modalidades:** Suporte nativo a **Dinheiro**, **PIX**, **Cartão de Débito** e **Cartão de Crédito**.
 - **Calculadora Automática de Troco:** Campo interativo para inserção de valor recebido com cálculo instantâneo do troco a devolver.
-- **Chave PIX Pronta:** Exibição imediata da chave Pix e instruções para o operador de caixa.
+- **Pagamento Opcional (v1.2.0):** Se nenhuma forma for selecionada, a venda avança normalmente e o recibo imprime `FORMA DE PAGAMENTO NÃO DEFINIDA`.
+- **Status do PIX:** Marcação de **Pago** ou **Não Pago**; em branco, o recibo traz caixas para marcar à caneta.
 - **Seleção Estável:** Seleção persistente em destaque azul Point sem conflitos visuais de desmarque.
 
 ### 🖨️ 4. Impressão Térmica ESC/POS (Elgin i8 - 80mm)
@@ -76,6 +66,8 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 - **Arquitetura Híbrida Offline-First:** Opera localmente no SQLite (`point_lanches.db`) e sincroniza com a nuvem em segundo plano sem congelar a tela.
 - **Sincronização Bidirecional CRUD:** Inclusões, edições e exclusões no painel administrativo e novos pedidos são replicados em tempo real via REST API.
 - **Renovação Automática de Sessão (Auto-Refresh):** Token JWT atualizado de forma invisível via refresh token, prevenindo deslogamentos ou falhas 401.
+- **Login vencido sem interromper o caixa (v1.2.0):** se a sessão vencer durante o uso, as vendas ficam guardadas e o login é pedido na próxima abertura do app.
+- **Nada se perde sem internet:** vendas, despesas e mudanças de cardápio ficam guardadas no computador e sobem sozinhas quando a conexão volta, com a data original.
 - **Sincronização de Histórico:** Envio de pedidos pendentes para o banco central na nuvem e download automático em novos terminais instalados.
 
 ### 📊 6. Balanço Geral, Métricas e Dashboard de Picos
@@ -87,16 +79,31 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 - **Exportação Rápida:** Botão para cópia do resumo executivo consolidado para o clipboard (WhatsApp/relatórios).
 
 ### 📜 7. Central de Logs de Erros e Auditoria (v1.1.6)
-- **Acesso Rápido na Barra Superior:** Botão `📜` ao lado de `⚙ Ajustes` para abertura imediata pelo suporte ou operador.
+- **Acesso Rápido na Barra Superior:** Botão `Logs` ao lado de `Ajustes` para abertura imediata pelo suporte ou operador.
 - **Captura Global de Exceções:** Handlers automáticos instalados no Tkinter (`report_callback_exception`), no interpretador (`sys.excepthook`) e em threads assíncronas (`threading.excepthook`).
 - **Painel de Diagnóstico em 2 Colunas:** Listagem cronológica agrupada por data/hora, badges de status por gravidade (Crítico, Erro, Exceção, Impressora, Rede, Supabase) e visualizador com cópia rápida do traceback.
 - **Auditoria Remota:** Logs salvos localmente e enviados em background para o Supabase para monitoramento centralizado de problemas de hardware ou rede.
 
-### 💸 8. Gestão de Despesas, Custos e Importação em Lote (Novo na v1.1.9)
+### 💸 8. Gestão de Despesas, Custos e Importação em Lote (v1.1.9)
 - **Painel Financeiro Integrado (`ScreenDespesas`):** Cadastro ágil de despesas operacionais divididas por categoria (Manutenção de Motos, Combustível, NF de Insumos/Fornecedor, Custos Fixos e Outros).
 - **Importação em Lote via Excel (.xlsx) e CSV:** Importação massiva de notas fiscais e comprovantes em 1 clique com geração automática de modelo estruturado (`[📥 Baixar Modelo]`) e validação prévia com pré-visualização.
 - **Mecanismo de Reversão de Lotes (`[↩️ Reverter Lote]`):** Histórico de planilhas importadas com exclusão atômica de lotes incorretos em um único comando, desvinculando os registros e recalculando balanços na hora.
 - **Balanço Geral Consolidado com Lucro Real:** Painel `ScreenBalanco` consolida Faturamento Bruto vs. Despesas Totais apurando Lucro Líquido Real, Margem Operacional (%) e distribuição percentual de custos por categoria.
+
+### 🔄 9. Atualização Automática
+- Ao abrir, o app consulta as versões publicadas neste repositório e oferece a atualização em um clique.
+- O instalador substitui só o programa e reabre o app; pedidos e configurações do computador são mantidos.
+
+---
+
+## 🆕 Novidades da v1.2.0
+- Visual renovado, com telas mais leves e botões que confirmam o clique.
+- Venda inteira pelo teclado, com quantidade por número.
+- Sincronização refeita: a nuvem é a referência e nada se perde sem internet ou com o login vencido.
+- Taxa de entrega por rua **e** número.
+- Número do cupom igual ao do histórico, sem vendas repetidas, e reimpressão corrigida.
+- Venda sem forma de pagamento definida.
+- Tela da cozinha (KDS) e WhatsApp Web removidos.
 
 ---
 
@@ -106,15 +113,16 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 point_lanches/
 ├── main.py                  # Ponto de entrada, ciclo de vida e gerenciamento de telas
 ├── config.py                # Cores, layouts, regras de negócio e constantes de rede
-├── version.py               # Controle centralizado da versão (v1.1.9)
+├── version.py               # Controle centralizado da versão (v1.2.0)
 ├── point_lanches.db         # Banco de dados local SQLite (modo WAL de alto desempenho)
 │
 ├── database/                # Camada de Persistência Local
 │   ├── db.py                # Conexão thread-safe, migrações e operações CRUD
-│   └── seed.py              # Carga inicial de cardápio, adicionais, taxas e ruas
+│   └── seed.py              # Cardápio de fábrica (carga manual ou testes)
 │
 ├── services/                # Camada de Serviços e Integrações
-│   ├── supabase_client.py   # Gerenciamento de autenticação e tokens JWT do Supabase
+│   ├── updater.py           # Auto-atualização via GitHub Releases
+│   ├── supabase_auth.py     # Gerenciamento de autenticação e tokens JWT do Supabase
 │   ├── supabase_sync.py     # Motor de sincronização em lote assíncrono
 │   ├── error_logger.py      # Captura global de exceções e auditoria
 │   └── despesas_import_service.py # Geração de modelos e parser Excel/CSV
@@ -124,17 +132,17 @@ point_lanches/
 │   └── ticket_formatter.py  # Montagem binária do cupom térmico e formatação
 │
 ├── ui/                      # Camada de Apresentação (CustomTkinter)
+│   ├── tema.py              # Aparência padrão e ícones
 │   ├── screen_cart.py       # Tela 1: Cardápio, seleção de produtos e carrinho
 │   ├── screen_delivery.py   # Tela 2: Dados de entrega, busca de ruas e taxas
 │   ├── screen_payment.py    # Tela 3: Pagamento, troco, PIX e confirmação
 │   ├── screen_admin.py      # Tela 4: Gestão do cardápio, adicionais, taxas e impressora
 │   ├── screen_history.py    # Tela 5: Histórico de comandas, reimpressão e exclusão
-│   ├── screen_kds.py        # KDS: Painel da Cozinha, Chapa e Gestão de Espera
 │   ├── screen_despesas.py   # Módulo de Despesas, Custos e Importação em Lote
 │   ├── screen_balanco.py    # Tela 6: Balanço financeiro, lucro líquido e gráficos
 │   ├── screen_logs.py       # Tela 7: Central de logs de erro e auditoria
 │   ├── screen_auth.py       # Modal de login/autenticação no Supabase
-│   └── components/          # Widgets reutilizáveis (TopBar, Card, ChipButton, Modais)
+│   └── components/          # Widgets reutilizáveis (TopBar, GradeCartoes, ChipButton, Modais)
 │
 ├── tools/                   # Ferramentas de Manutenção e Deploy
 │   └── publish_release.py   # Publicador automático de releases no GitHub
@@ -159,7 +167,7 @@ Para garantir que o software execute com máxima velocidade mesmo sob alta deman
 
 ### Opção 1: Executável Instalador (Recomendado para Produção)
 Baixe o instalador mais recente na página de [Releases](https://github.com/johngregoryyy/Point-Lanches/releases):
-1. Execute o arquivo `PointLanches-Setup-v1.1.9.exe`.
+1. Execute o arquivo `PointLanches-Setup-vX.Y.Z.exe` da versão mais recente.
 2. Siga o assistente de instalação (cria atalho na Área de Trabalho e no Menu Iniciar).
 3. O sistema já vem pronto para uso, com auto-atualizador embutido.
 
@@ -196,7 +204,7 @@ Baixe o instalador mais recente na página de [Releases](https://github.com/john
 
 O sistema é homologado e testado com bobinas térmicas de 80mm:
 
-1. Acesse o painel de **⚙ Ajustes** (`ScreenAdmin`) e navegue até a aba **🖨 Impressora**.
+1. Acesse o painel de **Ajustes** (`ScreenAdmin`) e navegue até a aba **Impressora**.
 2. Escolha o modo de conexão:
    - **Cabo USB (Spooler Windows):** Selecione a fila de impressão da Elgin i8 instalada no Windows. O sistema se comunica diretamente com a porta RAW via Winspool.
    - **Rede (TCP/IP):** Informe o IP estático da impressora na rede local (Porta padrão: `9100`).

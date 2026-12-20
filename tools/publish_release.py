@@ -282,6 +282,11 @@ def prepare_release_artifacts(new_version: str) -> list[str]:
                     artifacts.append(setup_found)
                 break
 
+    # O PointLanches.exe avulso não funciona sem a pasta _internal: havendo instalador, ele não é publicado,
+    # e o atualizador de qualquer instalação passa a baixar o instalador completo
+    if os.path.isfile(onedir_exe) and any("setup" in os.path.basename(a).lower() for a in artifacts):
+        artifacts = [a for a in artifacts if os.path.basename(a).lower() != "pointlanches.exe"]
+
     return artifacts
 
 

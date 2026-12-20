@@ -408,6 +408,9 @@ def imprimir_ticket(arg1, arg2=None, on_success=None, on_error=None) -> None:
 
 def show_printer_error_popup(parent, mensagem: str, retry_callback=None, skip_callback=None):
     """Exibe pop-up amigável de erro de impressão com opções de retry, concluir sem imprimir ou fechar."""
+    from config import COR_PRIMARIA, COR_PRIMARIA_HVR, COR_VERDE, COR_VERDE_HVR, COR_NEUTRO, COR_NEUTRO_HVR, COR_VERMELHO_TXT, COR_TEXTO_SUAVE
+    from ui.tema import icone
+
     win = ctk.CTkToplevel(parent)
     win.title("Erro de Impressão")
     win.geometry("520x290")
@@ -419,43 +422,40 @@ def show_printer_error_popup(parent, mensagem: str, retry_callback=None, skip_ca
     py = parent.winfo_rooty() + parent.winfo_height() // 2 - 145
     win.geometry(f"+{max(0, px)}+{max(0, py)}")
 
-    ctk.CTkLabel(
-        win, text="⚠️  Falha na Impressora Elgin i8",
-        font=ctk.CTkFont(size=18, weight="bold"),
-        text_color="#EF4444"
-    ).pack(pady=(20, 4))
+    ctk.CTkLabel(win, text="", image=icone("impressora", 36, COR_VERMELHO_TXT)).pack(pady=(20, 4))
+    ctk.CTkLabel(win, text="A impressora não respondeu", font=ctk.CTkFont(size=18, weight="bold")).pack()
 
     ctk.CTkLabel(
         win, text=mensagem,
-        wraplength=460, justify="center",
+        wraplength=460, justify="center", text_color=COR_TEXTO_SUAVE,
         font=ctk.CTkFont(size=12)
     ).pack(pady=6, padx=20)
 
     btn_frame = ctk.CTkFrame(win, fg_color="transparent")
-    btn_frame.pack(pady=16, fill="x", padx=20)
+    btn_frame.pack(side="bottom", pady=20, fill="x", padx=20)
 
     if retry_callback:
         ctk.CTkButton(
-            btn_frame, text="🔄  Tentar Novamente",
+            btn_frame, text="Tentar de novo",
             height=42,
-            fg_color="#0284C7", hover_color="#0369A1",
+            fg_color=COR_PRIMARIA, hover_color=COR_PRIMARIA_HVR,
             font=ctk.CTkFont(size=12, weight="bold"),
             command=lambda: [win.destroy(), retry_callback()]
         ).pack(side="left", padx=4, expand=True, fill="x")
 
     if skip_callback:
         ctk.CTkButton(
-            btn_frame, text="⏩  Concluir sem Imprimir",
+            btn_frame, text="Concluir sem imprimir",
             height=42,
-            fg_color="#10B981", hover_color="#059669",
+            fg_color=COR_VERDE, hover_color=COR_VERDE_HVR,
             font=ctk.CTkFont(size=12, weight="bold"),
             command=lambda: [win.destroy(), skip_callback()]
         ).pack(side="left", padx=4, expand=True, fill="x")
 
     ctk.CTkButton(
-        btn_frame, text="✖  Fechar",
+        btn_frame, text="Fechar",
         height=42, width=90,
-        fg_color="#444444", hover_color="#555555",
+        fg_color=COR_NEUTRO, hover_color=COR_NEUTRO_HVR,
         font=ctk.CTkFont(size=12, weight="bold"),
         command=win.destroy
     ).pack(side="left", padx=4)

@@ -28,23 +28,38 @@ PRINTER_COLUMNS      = 48           # 80mm = ~48 colunas
 APPEARANCE_MODE = "Dark"
 COLOR_THEME = "blue"
 
-# Paleta personalizada (Azul Oficial Point Lanches + Dark Mode Elegante - ZERO LARANJA)
+FONTE_APP       = "Segoe UI"     # Fonte nativa do Windows
+
+# Paleta personalizada (Azul Oficial Point Lanches + Dark Mode - ZERO LARANJA)
 COR_PRIMARIA     = "#0284C7"   # Azul Point vibrante oficial para botões e seleção
 COR_PRIMARIA_HVR = "#0369A1"   # Azul Point escuro hover
 COR_SECUNDARIA   = "#1E3A5F"   # Azul marinho complementar
 COR_SECUNDARIA_HVR = "#2B4C7E"
-COR_AZUL_POINT   = "#38BDF8"   # Azul celeste luminoso para detalhes e logo
-COR_VERDE        = "#10B981"   # Confirmar / Imprimir
-COR_VERDE_HVR    = "#059669"
-COR_VERMELHO     = "#EF4444"   # Remover / Cancelar / Alertas
-COR_VERMELHO_HVR = "#DC2626"
+COR_AZUL_POINT   = "#38BDF8"   # Azul celeste luminoso para preços, detalhes e logo
+COR_VERDE        = "#059669"   # Confirmar / Imprimir (fundo de botão, texto branco legível)
+COR_VERDE_HVR    = "#047857"
+COR_VERDE_TXT    = "#34D399"   # Textos positivos sobre fundo escuro
+COR_VERMELHO     = "#DC2626"   # Remover / Cancelar (fundo de botão)
+COR_VERMELHO_HVR = "#B91C1C"
+COR_VERMELHO_TXT = "#F87171"   # Alertas e valores negativos sobre fundo escuro
 COR_AMARELO      = "#38BDF8"   # Destaques informativos em azul suave (sem laranja)
-COR_CINZA_CARD   = "#1E2430"   # Cards de produtos (dark slate azulado elegante)
-COR_CINZA_BARRA  = "#141822"   # Barra lateral e painéis estruturais
-COR_TEXTO        = "#FFFFFF"   # Texto principal
-COR_TEXTO_SUAVE  = "#94A3B8"   # Texto secundário legível
-COR_FUNDO        = "#0F1218"   # Fundo geral dark profundo e confortável
-COR_SELECAO      = "#273142"   # Hover em cards e itens neutros
+COR_DESTAQUE     = "#FACC15"   # Amarelo: só para pico de vendas, 1º lugar e avisos
+COR_ROXO         = "#A78BFA"   # Séries extras dos gráficos
+
+# Superfícies, da mais funda para a mais próxima
+COR_CAMPO        = "#0A0E17"   # Campos de digitação, extrato e trilhos
+COR_FUNDO        = "#0D121C"   # Fundo geral
+COR_CINZA_BARRA  = "#141B29"   # Painéis e barra superior
+COR_LINHA_ALT    = "#182132"   # Linhas alternadas de tabela
+COR_CINZA_CARD   = "#1C2639"   # Cartões e linhas
+COR_SELECAO      = "#263550"   # Mouse sobre cartões e itens neutros
+COR_BORDA        = "#2A374E"   # Bordas e divisórias
+COR_NEUTRO       = "#243047"   # Botões secundários
+COR_NEUTRO_HVR   = "#31405D"
+
+COR_TEXTO        = "#F1F5F9"   # Texto principal
+COR_TEXTO_SUAVE  = "#9FB0C8"   # Texto secundário legível
+COR_TEXTO_FRACO  = "#64748B"   # Dicas dentro dos campos e itens desativados
 
 
 # --- Layout (Otimizado para Monitores 1366x768 e Full HD) ---

@@ -11,7 +11,8 @@ O **Point Lanches** é um sistema desktop comercial para lançamento ágil de pe
 - **Público-alvo:** Operadores de caixa e atendentes de lanchonete em Dois Irmãos - RS.
 - **Ambiente de Produção:** Computadores de caixa rodando Windows 10/11, geralmente com monitores de resolução **1366×768** ou Full HD.
 - **Modo Gráfico:** 100% gráfico via CustomTkinter (sem console de fundo).
-- **Persistência:** Banco de dados local SQLite (`point_lanches.db`), mantido junto ao executável para backup simplificado.
+- **Arquitetura:** O aplicativo roda **localmente** no computador do caixa; **apenas o banco de dados central é online** (Supabase). Toda venda é gravada primeiro no SQLite local e enviada à nuvem em segundo plano.
+- **Persistência local:** SQLite `point_lanches.db` em `%LOCALAPPDATA%\PointLanches\data\` no app compilado. Em desenvolvimento (`python main.py`), usa o banco da raiz do projeto, se existir, mas sincroniza com o **mesmo Supabase de produção**: pedidos de teste vão para a nuvem real.
 
 ---
 
@@ -65,6 +66,7 @@ point_lanches/
 │
 ├── ui/
 │   ├── __init__.py
+│   ├── tema.py              # Aparência padrão dos componentes e ícones (icone, titulo_secao, divisor)
 │   ├── screen_cart.py       # Tela 1: Cardápio, seleção de produtos e carrinho lateral
 │   ├── screen_delivery.py   # Tela 2: Dados do cliente, grid de ruas de Dois Irmãos e taxa
 │   ├── screen_payment.py    # Tela 3: Forma de pagamento (PIX/Dinheiro/Cartão) e impressão
@@ -73,7 +75,9 @@ point_lanches/
 │   ├── screen_balanco.py    # Janela: Balanço mensal isolado com gráficos visuais por modalidade
 │   └── components/
 │       ├── __init__.py
-│       └── widgets.py       # Componentes reutilizáveis (TopBar, ProductCard, ChipButton, etc.)
+│       ├── grade.py         # GradeCartoes (produtos, ruas, pedidos, logs) e LinhaBarra (gráficos), em Canvas
+│       ├── loading.py       # Overlay de carregamento e splash
+│       └── widgets.py       # Componentes reutilizáveis (TopBar, CartItem, Quantidade, ChipButton, etc.)
 │
 └── dist/
     └── PointLanches/
@@ -135,22 +139,26 @@ O script atualiza `version.py`, dispara o PyInstaller, compacta os artefatos, cr
 ### 5.2. Paleta de Cores (REGRA ZERO LARANJA)
 **É estritamente proibido o uso de tons de laranja** (como `#F39C12` ou `#E67E22`). A identidade oficial da casa é **Dark Mode com Azul Point**:
 
-```python
-# Definidos em config.py
-COR_PRIMARIA       = "#0284C7"   # Azul Point vibrante para botões principais e seleção
-COR_PRIMARIA_HVR   = "#0369A1"   # Azul escuro hover
-COR_SECUNDARIA     = "#1E3A5F"   # Azul marinho complementar
-COR_SECUNDARIA_HVR = "#2B4C7E"
-COR_AZUL_POINT     = "#38BDF8"   # Azul celeste luminoso para detalhes e destaques
-COR_VERDE          = "#10B981"   # Botões de confirmação / Imprimir ("#059669" no hover)
-COR_VERMELHO       = "#EF4444"   # Remover / Cancelar ("#DC2626" no hover)
-COR_AMARELO        = "#38BDF8"   # Destaques visuais substituídos pelo azul suave
-COR_CINZA_CARD     = "#1E2430"   # Fundo de cards de produtos
-COR_CINZA_BARRA    = "#141822"   # Barras laterais e painéis estruturais
-COR_FUNDO          = "#0F1218"   # Fundo geral dark profundo
-COR_TEXTO          = "#FFFFFF"   # Texto principal
-COR_TEXTO_SUAVE    = "#94A3B8"   # Texto secundário legível
-```
+Todas as cores ficam em `config.py`. **Não escreva cores em hexadecimal nas telas**: use as constantes.
+
+| Uso | Constantes |
+| :--- | :--- |
+| Ação e seleção | `COR_PRIMARIA` `#0284C7`, `COR_AZUL_POINT` `#38BDF8` (preços e detalhes) |
+| Confirmar / remover (fundo de botão) | `COR_VERDE` `#059669`, `COR_VERMELHO` `#DC2626` |
+| Textos positivos / negativos | `COR_VERDE_TXT` `#34D399`, `COR_VERMELHO_TXT` `#F87171` |
+| Superfícies, da mais funda à mais próxima | `COR_CAMPO`, `COR_FUNDO`, `COR_CINZA_BARRA` (painéis), `COR_CINZA_CARD`, `COR_SELECAO` (mouse em cima) |
+| Botões secundários e bordas | `COR_NEUTRO`, `COR_NEUTRO_HVR`, `COR_BORDA` |
+| Textos | `COR_TEXTO`, `COR_TEXTO_SUAVE`, `COR_TEXTO_FRACO` |
+| Pico de vendas, 1º lugar e avisos | `COR_DESTAQUE` `#FACC15` (amarelo, nunca laranja) |
+
+### 5.3. Componentes e Velocidade
+- `aplicar_tema()` (`ui/tema.py`) define fonte, bordas e cores padrão dos componentes. Só passe cor quando fugir do padrão.
+- **Ícones:** `icone("nome", tamanho, cor)`, desenhados com a fonte `segmdl2.ttf` do Windows. Não use emojis em botões e títulos: o Tk os mostra pequenos e sem cor.
+- **Listas longas** (produtos, ruas, pedidos, logs) usam `GradeCartoes`, um Canvas só. Não crie um `CTkButton` por item: cada um são três widgets do Tk e deixa a tela lenta.
+- **Gráficos** usam `LinhaBarra`. Em tabelas editáveis, evite `CTkOptionMenu` por linha (cerca de 27 ms cada): abra um `tk.Menu` ao clicar.
+- O carrinho cria ou remove só a linha que mudou (`_renderizar_carrinho`), e cada aba de Ajustes é montada na primeira vez que é aberta.
+- Títulos e botões em frase normal, sem CAIXA ALTA.
+- **Clique na `TopBar`:** `_clicar` esmaece e trava o botão antes de rodar a ação, e ele só volta quando a janela aberta é fechada (ou a sincronização termina). Por isso os métodos `_abrir_*` de `main.py` devolvem a janela.
 
 ---
 
@@ -182,29 +190,28 @@ As rotinas de impressão ficam em `printer/escpos_printer.py` e `printer/ticket_
      PAGAMENTO: PIX
      [  ] PAGO       [  ] NAO PAGO
      ```
-5. **Itens Normais do Pedido e Observações (+30% / Altura Dupla):**
+5. **Sem Forma de Pagamento Selecionada:**
+   - A venda avança normalmente e o recibo imprime, em 2X, `FORMA DE PAGAMENTO NÃO DEFINIDA` (ver 9.14).
+6. **Itens Normais do Pedido e Observações (+30% / Altura Dupla):**
    - Itens de comida usam **Altura Dupla** (`GS ! \x01`), mantendo 48 colunas na Elgin i8 para acomodar Quantidade, Nome e Preço na mesma linha com visual ampliado para a cozinha.
 
 ---
 
 ## 7. Banco de Dados SQLite & Persistência PyInstaller
 
-Em `database/db.py`, a função `get_base_dir()` é essencial para evitar perda de dados e permissões no Windows:
-```python
-def get_base_dir() -> str:
-    if getattr(sys, "frozen", False):
-        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
-        if _can_write_to_dir(exe_dir):
-            return exe_dir
-        # Fallback para instalação em C:\Program Files sem privilégios de Admin:
-        app_data = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-        point_data = os.path.join(app_data, "Point Lanches")
-        os.makedirs(point_data, exist_ok=True)
-        return point_data
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-```
+**De onde vêm os dados:**
+1. **Com login:** o Supabase é a fonte. Ao entrar, o app envia o que está guardado no PC e depois baixa da nuvem pedidos, despesas, cardápio, taxas e configurações (ver 9.16).
+2. **Sem login:** o app usa o banco local como está. `puxar_dados_do_supabase`, `sincronizar_pedidos_com_supabase` e `sincronizar_tudo_com_supabase` retornam sem consultar a nuvem.
+3. **Sem login e sem banco local:** `init_db()` cria uma base vazia (sem pedidos nem cardápio). O cardápio de fábrica de `database/seed.py` não é mais carregado ao abrir.
+
+**Onde fica o banco local (`get_base_dir()` em `database/db.py`):**
+- App compilado: `%LOCALAPPDATA%\PointLanches\data\point_lanches.db`. Se já existir, é sempre usado e nunca substituído.
+- Se não existir, `_migrar_banco_legado()` copia o banco antigo com mais pedidos entre `%LOCALAPPDATA%\Point Lanches` e a pasta do executável, incluindo o `-wal`.
+- Desenvolvimento: banco da raiz do projeto, se existir.
+
 > [!IMPORTANT]
-> **Nunca** aponte o banco de dados para `sys._MEIPASS`. O `sys._MEIPASS` é uma pasta temporária do PyInstaller que é destruída ao fechar a aplicação. O banco `point_lanches.db` deve sempre ficar no diretório do executável (modo portátil) ou em `%LOCALAPPDATA%\Point Lanches` (modo instalado em Program Files).
+> - O instalador (`installer/setup.iss`) **nunca** lê, copia ou substitui o banco em uso, e preserva qualquer `point_lanches*` na pasta do programa.
+> - **Nunca** aponte o banco de dados para `sys._MEIPASS`, pasta temporária do PyInstaller.
 
 ### Tabelas Principais:
 - `categorias`: ID, Nome
@@ -219,13 +226,14 @@ def get_base_dir() -> str:
 - `insumos`: ID, Nome, Unidade de Medida, Custo Unitário, Estoque Atual, Ativo (preparação para custos e estoque futuros)
 - `movimentacoes_insumos`: ID, Insumo_ID, Tipo (entrada/saida/perda), Quantidade, Valor Total, Data
 - `configuracoes`: Chave-Valor (armazena tipo de impressora, IP e nome da impressora USB)
+- `fila_sync`: mudanças feitas neste PC que a nuvem ainda não recebeu (Tabela, Método, Query, Dados)
 
 ---
 
 ## 8. Guia para Adicionar Novas Funcionalidades
 
 ### 8.1. Adicionar Novos Produtos ou Categorias
-- Para adicionar itens no cardápio de fábrica, edite a lista `CARDAPIO` em `database/seed.py`.
+- A lista `CARDAPIO` em `database/seed.py` é só para carga manual ou testes; o app não a carrega ao abrir.
 - Em tempo de execução, o operador pode cadastrar novos itens diretamente pela aba **Admin -> Cardápio**.
 
 ### 8.2. Base de Ruas, GeoJSON, Auto-Cadastro e Gerador Dinâmico de Acrônimos
@@ -241,7 +249,7 @@ def get_base_dir() -> str:
   - O barramento `_notificar_ruas_modificadas` sincroniza o cache em memória de `ScreenDelivery` em tempo real, permitindo que a nova rua já apareça nas sugestões/autocomplete dos próximos pedidos e auto-preencha bairro e taxa ao ser clicada.
 
 ### 8.3. Controles do Carrinho (CartItem) & Regras de Negócio
-- `CartItem` utiliza sub-frame dedicado `qty_frame` com largura fixa de 90px (`pack_propagate(False)`), contendo botões (-) e (+) com 28×28px e label centralizada de 30px, além de preço de 75px e lixeira de 30px. O nome do item utiliza `wraplength=115` e expansão de coluna, impedindo que botões colapsem ou sumam.
+- `CartItem`: nome e lixeira em cima, observação no meio, quantidade e preço embaixo. A quantidade usa `Quantidade`, uma peça única `[ − 2 + ]` em Canvas, a mesma do modal do item. O `−` para em 1; para tirar o item, usa-se a lixeira.
 - Itens da categoria `"Bebidas"` não exibem observações pré-definidas de lanches.
 
 ### 8.4. Exclusão de Pedidos (Lixeira no Histórico)
@@ -287,11 +295,13 @@ Sempre que fizer alterações no código Python:
   - O binário/instalador é baixado em segundo plano com barra de progresso em tempo real em `%TEMP%`.
   - Logs detalhados são registrados em `point_lanches_update.log` e `point_lanches_installer.log`.
   - Dispara processo desanexado (`updater.bat`) com auto-elevação UAC (`runas`), encerra o executável atual, executa a atualização silenciosa com `/DIR` explícito, reinicia o sistema atualizado e apaga os arquivos temporários.
+  - Com o instalador (caso normal), quem reabre o app é a seção `[Run]` de `installer/setup.iss` (`Check: WizardSilent`). A release leva o instalador e o zip; o `PointLanches.exe` avulso não é anexado, porque não funciona sem a pasta `_internal`.
 
-### 8.10. Histórico Inteligente de Frete por Endereço (Rua + Número)
-- Memoriza automaticamente a taxa de tele cobrada para a combinação exata de `Rua + Número` ao salvar o pedido (`salvar_pedido`).
-- Durante o preenchimento ou seleção de endereço na tela de entrega (`ScreenDelivery`), uma rotina com debounce de 200ms consulta a tabela `historico_enderecos` e auto-preenche a taxa praticada anteriormente (e o bairro se não selecionado), exibindo um feedback visual discreto.
-- Permite que o operador altere a taxa manualmente a qualquer momento, atualizando o histórico no fechamento do pedido sem burocracia.
+### 8.10. Taxa de Entrega por Endereço (Rua + Número)
+- **Só a rua nunca define a taxa**, porque há ruas com dois valores. Clicar na rua sugere apenas o bairro; `ruas.taxa` não é usada na tela de entrega.
+- Com rua e número preenchidos, `obter_historico_endereco` traz a última taxa maior que zero daquele endereço exato. Procura nos pedidos (incluindo os baixados da nuvem) e depois em `historico_enderecos`.
+- Endereço sem histórico: a tela pede para informar a taxa. Não há faixas de numeração nem estimativa por números vizinhos.
+- Se a rua ou o número mudar, a taxa automática do endereço anterior é limpa; a taxa informada pelo operador é mantida, a menos que o novo endereço tenha histórico.
 
 ---
 
@@ -312,8 +322,7 @@ Sempre que fizer alterações no código Python:
     - Ao iniciar ou autenticar, baixa as tabelas mestras (`categorias`, `produtos`, `adicionais`, `taxas_entrega`, `observacoes_padrao`, `ruas`, `configuracoes`) e atualiza o SQLite local.
     - O banco local funciona como contingência offline transparente: se houver internet, reflete a nuvem; se não houver internet, permite vendas sem interrupção.
 - **Segurança de Dados e RLS (Row Level Security):**
-  - RLS 100% ativo em todas as 12 tabelas no PostgreSQL do Supabase.
-  - Acesso liberado apenas para requisições autenticadas com token JWT válido emitido pelo projeto.
+  - As regras de acesso (RLS) ficam no painel do Supabase, fora deste repositório. Confira o estado real antes de depender delas.
   - Zero credenciais sensíveis no GitHub (`.env` estritamente ignorado no `.gitignore`).
 - **Sincronização Assíncrona de Pedidos:**
   - Ao finalizar uma venda, o pedido é salvo imediatamente no SQLite local (tempo de resposta instantâneo para emissão de cupom) e enviado em background para o Supabase sem bloquear a UI.
@@ -324,7 +333,7 @@ Sempre que fizer alterações no código Python:
 - **Botão Manual de Sincronização no Cardápio (`🔄`):**
   - Adicionado à `TopBar` ao lado dos demais atalhos. Ao ser acionado, dispara sincronização bidirecional em segundo plano (envio de pedidos pendentes e download de dados atualizados da nuvem) com feedback tátil e visual (`⏳` -> `✅` -> `🔄`) e recarregamento automático dos dados da tela.
 - **Sincronização Automática ao Fechar (`WM_DELETE_WINDOW`):**
-  - O fechamento da aplicação intercepta o evento do Windows, oculta instantaneamente a janela (`withdraw`) e executa uma sincronização final segura com o Supabase antes da destruição dos recursos (`destroy`), assegurando que nenhum pedido ou alteração fique retido apenas localmente.
+  - O fechamento da aplicação intercepta o evento do Windows, oculta instantaneamente a janela (`withdraw`) e envia o que estiver pendente para o Supabase (ver 9.16) antes da destruição dos recursos (`destroy`), assegurando que nenhum pedido ou alteração fique retido apenas localmente.
 - **Correção Visual da Tela de Login (`ScreenAuth`):**
   - Reorganização e compactação de espaçamentos verticais e campos de entrada para 34px, garantindo que o botão "Continuar Offline (Banco Local)" fique perfeitamente visível em todas as escalas DPI do Windows.
 
@@ -369,7 +378,7 @@ Sempre que fizer alterações no código Python:
   - **Atualização Manual no Histórico:** Botão `🔄 Atualizar Lista` dispara verificação assíncrona com a nuvem e recarrega os pedidos na tela instantaneamente.
 - **Gráfico e Métricas de Picos de Pedidos (`ScreenBalanco`):**
   - Nova seção no Balanço Geral com abas alternáveis via segmented button:
-    1. `⏰ Por Horário do Dia`: mapeia as faixas horárias com pedidos, destacando o horário campeão (`🔥 Horário de Maior Pico: HH:00 às HH:00`) com barra em cor ouro/âmbar, faturamento e participação percentual.
+    1. `⏰ Por Horário do Dia`: mapeia as faixas horárias com pedidos, destacando o horário campeão (`🔥 Horário de Maior Pico: HH:00 às HH:00`) com barra em amarelo, faturamento e participação percentual.
     2. `📅 Por Dia da Semana`: distribuição detalhada de Domingo a Sábado apontando o dia mais movimentado (`🏆 Dia Mais Movimentado`).
     3. `📆 Evolução Diária / Mensal`: visão diária (se filtro mensal) ou mensal acumulada (se visão anual).
   - Copiar Resumo Financeiro agora inclui automaticamente as estatísticas de pico no clipboard.
@@ -401,7 +410,7 @@ Sempre que fizer alterações no código Python:
   - Em vez de construir e carregar todas as 6 abas no `__init__` (o que provocava bloqueios de até 7,5 segundos na UI thread), o sistema agora carrega instantaneamente apenas a aba visível (`Cardápio`).
   - As demais abas (`Categorias`, `Adicionais`, `Taxas`, `Obs. Rápidas`, `Impressora`) são povoadas sob demanda em menos de 50ms apenas quando o operador clica em suas respectivas guias.
 - **Renderização Progressiva de Produtos:**
-  - No catálogo de produtos do painel administrativo, os itens são renderizados progressivamente em lotes de 15, garantindo que o viewport inicial apareça de forma quase instantânea (<250ms).
+  - No catálogo de produtos do painel administrativo, os itens são renderizados progressivamente em lotes pequenos, garantindo que o viewport inicial apareça de forma quase instantânea (<250ms).
 - **Otimização do `LoadingOverlay` e `AnimatedGif`:**
   - Implementado cache global de frames (`_GIF_CACHE`) e amostragem inteligente de quadros do GIF de carregamento (`BILINEAR`), eliminando a sobrecarga de 150 frames de redimensionamento Lanczos que bloqueava a CPU no carregamento.
 - **Segurança de Encoding no Logger de Erros:**
@@ -419,38 +428,9 @@ Sempre que fizer alterações no código Python:
   - Nova consulta força ordenação cronológica estrita: `SELECT * FROM pedidos ORDER BY COALESCE(datetime(criado_em), criado_em) DESC, numero DESC, id DESC LIMIT ?`.
   - Garante que novos pedidos e comandas importadas da nuvem apareçam sempre na ordem exata de criação (mais recentes no topo).
 
-### 9.9. Módulo KDS (Kitchen Display System - Tela da Cozinha & Chapeiro) (v1.1.9)
-- **Painel em Tempo Real para Produção e Chapa (`ui/screen_kds.py`):**
-  - Criação da interface dedicada `ScreenKDS` em janela Toplevel com grid responsivo de comandas para operadores de cozinha e chapeiros.
-  - Botão de acesso rápido `👨‍🍳 KDS` integrado em destaque nas `TopBars` de todas as telas operacionais (`ScreenCart`, `ScreenDelivery`, `ScreenPayment`).
-- **Eliminação Imediata dos Pedidos Concluídos da Fila de Produção:**
-  - A aba principal `"🔥 Em Produção"` exibe estritamente os pedidos ativos (`pendente` e `preparando`).
-  - Ao clicar no botão verde `[✅ Concluir / Saiu p/ Entrega]`, o pedido é marcado como `entregue` e **sai imediatamente da tela do chapeiro**, mantendo a bancada limpa e sem poluição visual.
-- **Aba de Recuperação `"📋 Concluídos / Reabrir"`:**
-  - Nova aba com seletor direto no cabeçalho do KDS (`listar_pedidos_kds_finalizados`).
-  - Exibe a lista dos pedidos finalizados recentemente com detalhes de comanda, cliente, endereço, itens e valor.
-  - **Botão `[↩️ Reabrir p/ Chapa]`:** Caso o operador encerre uma comanda sem querer, basta 1 toque para o pedido retornar instantaneamente à produção na chapa (`status_preparo = 'preparando'`).
-  - Botão `[💬 Copiar Zap]` para regerar e copiar a mensagem do pedido para a área de transferência.
-  - Botão `[🖨]` para reimpressão imediata de cupom térmico.
-- **Geração Automática de Mensagem Personalizada para WhatsApp:**
-  - Função `gerar_mensagem_whatsapp(pedido)`: Monta mensagem formatada com negritos nativos do WhatsApp:
-    - **Para Tele-Entrega:** Saudação calorosa com primeiro nome do cliente, número do pedido com 3 dígitos, aviso de que acabou de sair para entrega, endereço detalhado com complemento, itens e observações, total em R$ com forma de pagamento (e cálculo de troco se houver).
-    - **Para Balcão:** Notificação informando que o pedido já está quentinho pronto para retirada no balcão.
-  - **Cópia Instantânea para o Clipboard do Windows:**
-    - Ao concluir o pedido, a mensagem é copiada automaticamente para a Área de Transferência (`clipboard_append`).
-    - Exibição de banner de notificação verde no topo do KDS avisando que o texto já está pronto no `Ctrl+V` para colar no WhatsApp.
-    - Botão `[👁️ Ver Mensagem]` no banner que permite visualizar a mensagem completa e recopiar a qualquer momento.
-- **Semáforo Cronológico de Tempo de Espera (Rigoroso Zero Laranja):**
-  - Cálculo dinâmico do tempo decorrido desde a abertura da comanda:
-    - `< 15 min`: Normal (Borda Azul Point `#0284C7`)
-    - `15 a 30 min`: Alerta de tempo (Borda Azul Claro `#38BDF8`)
-    - `> 30 min`: Atraso crítico (Borda Vermelha `#EF4444`)
-  - Auto-refresh não-bloqueante a cada 5 segundos com cronômetro contínuo.
-- **Visualização de Itens e Observações Críticas:**
-  - Destaque chamativo em amarelo (`#FDE047`) para todas as observações do cliente (*"Sem cebola"*, *"Bem passado"*, *"Molho à parte"*).
-  - Ícones para rápida identificação de comida (🍔) vs bebidas (🥤).
-- **Sincronização em Nuvem (Supabase):**
-  - Envio e atualização do `status_preparo` propagado assincronamente via Supabase REST (`PATCH pedidos?id=eq.X`), com tolerância a schemas remotos em transição.
+### 9.9. Tela da Cozinha (KDS): removida na v1.2.0
+- `ui/screen_kds.py` e as funções de KDS em `database/db.py` foram removidas a pedido do dono. **Não recriar sem pedido.**
+- A coluna `pedidos.status_preparo` continua no banco local e na nuvem por compatibilidade; nenhuma tela a usa.
 
 ### 9.10. Módulo de Gestão de Despesas e Custos Operacionais (v1.1.9)
 - **Persistência Estruturada (`despesas`):**
@@ -511,27 +491,53 @@ Sempre que fizer alterações no código Python:
   - Marcador visual `📊 [Planilha]` na descrição das despesas originadas de importação.
 
 
-### 9.12. WhatsApp Web Integrado ao App (v1.2.0)
-- **Módulo `ui/screen_whatsapp.py` (`ScreenWhatsApp`):**
-  - Embute o WhatsApp Web (`https://web.whatsapp.com`) em uma janela nativa do Windows via **pywebview** (engine Microsoft Edge WebView2).
-  - O operador escaneia o QR Code uma única vez; a sessão é persistida automaticamente pelo WebView2 (cookies mantidos entre reinicializações).
-  - Abertura em thread separada (`daemon=True`) para jamais bloquear o mainloop CustomTkinter.
-  - Flag global com lock (`threading.Lock`) garante que apenas 1 janela WebView esteja ativa por vez.
-  - Detecta ausência do WebView2 no sistema via `winreg` e oferece diálogo de confirmação antes de tentar abrir.
-  - Fallback gracioso se `pywebview` não estiver instalado: exibe modal de instrução de instalação.
-  - **Funcionalidades nativas disponíveis:** Enviar e receber mensagens, fotos, vídeos e áudios — idêntico ao WhatsApp Web oficial.
-- **Botão `💬 Zap` na TopBar:**
-  - Adicionado parâmetro `on_whatsapp` na classe `TopBar` (`ui/components/widgets.py`).
-  - Botão verde (`#16A34A`) de 68×32px posicionado ao lado do botão KDS em todas as TopBars operacionais.
-  - Integrado em: `ScreenCart`, `ScreenDelivery`, `ScreenPayment` via `main.py._abrir_whatsapp()`.
-- **Requisito de Sistema:**
-  - `pywebview >= 5.0.0` adicionado em `requirements.txt`.
-  - Windows 11: WebView2 já incluso no SO. Windows 10: pode requerer instalação manual gratuita em `microsoft.com/edge/webview2`.
-  - PyInstaller: adicionar `--hidden-import webview --collect-all webview` ao `PointLanches.spec`.
-- **Correção Adicional:** Botão KDS na TopBar corrigido de laranja (`#D97706`) para azul (`#1D4ED8`) em conformidade com a Regra Zero Laranja do CLAUDE.md.
+### 9.12. WhatsApp no App: removido antes da publicação da v1.2.0
+- A janela do WhatsApp Web, o botão `💬 Zap` e a dependência `pywebview` foram removidos a pedido do dono. **Não recriar sem pedido.**
 
 ### 9.13. Confirmação de Item via Tecla Enter no Modal (v1.2.0)
 - **Localização:** `ui/screen_cart.py`, método `_abrir_modal_item`.
 - **Comportamento Anterior:** A tecla Enter no modal de personalização de item (quantidades, adicionais, observações) não fazia nada — o operador precisava obrigatoriamente clicar com o mouse no botão `[✔ Adicionar ao Carrinho]`.
 - **Novo Comportamento:** `modal.bind("<Return>", lambda e: confirmar())` vincula a tecla Enter ao modal inteiro, executando a função `confirmar()` que adiciona o item ao carrinho e fecha o modal.
 - **Escopo:** A binding é aplicada ao `CTkToplevel` do modal, portanto funciona independentemente de qual widget está em foco (Entry de observação, chips de adicionais, etc.).
+- **Quantidade pelo teclado:** números digitados antes do Enter definem a quantidade (`Quantidade.digitar`): `5` e Enter adiciona 5. Dois números em até 1 segundo formam um só (`1` e `2` = 12, máximo 99) e Backspace volta para 1. Se o cursor estiver no campo de observação, os números vão para o texto.
+- **Enter entre as etapas:** `App._ao_enter` chama `avancar_com_enter()` da tela atual. Tecla segurada e janelas abertas por cima não avançam.
+  - Cardápio: exige item no pedido.
+  - Entrega: sem endereço nem taxa é balcão e avança. Com algum dado de entrega, exige rua, número e taxa (ou Grátis marcado); se faltar, avisa abaixo da taxa e põe o cursor no campo. O botão `Ir para pagamento` não faz essa exigência.
+  - Pagamento: fecha e imprime. Sem forma marcada, o primeiro Enter avisa e o segundo fecha; em Dinheiro, exige troco válido. Pedido já gravado só é reimpresso pelo botão.
+
+### 9.14. Venda sem Forma de Pagamento Definida (v1.2.0)
+- **Comportamento:** Em `ScreenPayment`, o botão `CONFIRMAR E IMPRIMIR PEDIDO` já abre habilitado. Se nenhuma forma for selecionada, a venda é salva e impressa normalmente. A validação de troco continua valendo quando `Dinheiro` é selecionado.
+- **Persistência:** `forma_pgto` é gravado como texto vazio (`''`), sem valor especial no banco nem no Supabase.
+- **Exibição do valor vazio:**
+  - Recibo e reimpressão pelo Histórico (`formatar_ticket`): `FORMA DE PAGAMENTO NÃO DEFINIDA`, em 2X.
+  - Extrato do Histórico: `PAGAMENTO: NÃO DEFINIDA`.
+  - Balanço Geral: somado em `Outros`.
+
+### 9.15. Número do Pedido, Cardápio, Venda Única e Reimpressão (v1.2.0)
+- **Número do pedido:** o cupom imprime a coluna `numero`, a mesma do Histórico e da nuvem. **Nunca** use o `id` devolvido por `salvar_pedido` como número.
+  - Ao abrir a tela de pagamento, `atualizar_ultimo_numero_async` consulta o último número na nuvem; `proximo_numero_pedido` usa o maior entre nuvem e banco local, mais 1. Sem internet ou login, segue o banco local.
+- **Cardápio (nuvem, depois banco local, depois em branco):** em `puxar_dados_do_supabase`, resposta vazia ou com falha não apaga o banco local, e categorias e produtos só são trocados juntos. `ScreenCart.recarregar()` redesenha o cardápio quando o banco muda.
+- **Uma venda, um pedido:** `ScreenPayment._pedido_salvo` guarda a venda já gravada. Se a impressão falhar, a tela só permite imprimir o mesmo pedido ou iniciar um novo.
+  - `_LOCK_SYNC` impede que o envio da venda e a sincronização geral subam o mesmo pedido duas vezes.
+- **Reimpressão:** o Histórico usa `pedido_do_banco_para_ticket()` antes de `formatar_ticket(pedido, itens, numero)`. Falhas mostram o aviso de impressora.
+- **Download de pedidos paginado:** o Supabase devolve no máximo 1000 linhas por consulta; pedidos e itens são lidos com `_buscar_todas_as_linhas`.
+
+### 9.16. Sincronização: a Nuvem Manda, o PC Guarda o que Falta Enviar (v1.2.0)
+- **Regra:** o Supabase é a versão mais atualizada. O que é feito sem internet (ou com o login vencido) fica guardado no PC e sobe depois. Sempre **enviar primeiro, baixar depois**; se o envio falha, nada é baixado por cima.
+- **O que espera para subir:** `pedidos` e `despesas` com `supabase_id` nulo, e as demais mudanças na tabela `fila_sync`.
+  - Em `database/db.py`, toda mudança que vai para a nuvem chama `enfileirar(conn, ...)` **dentro da mesma transação** da mudança local e `enviar_para_nuvem()` depois.
+  - Num banco que nunca recebeu dados da nuvem, mudanças de cardápio não entram na fila: os ids são só daquele PC.
+- **Quando sobe:** na hora, a cada 3 minutos se houver pendência (`iniciar_reenvio_automatico`), ao abrir, ao entrar, no botão Sincronizar, em "Atualizar lista" e ao fechar (só envio, no máximo cerca de 20 segundos).
+- **Data da venda:** o envio leva `criado_em`. Sem ele, o Supabase grava a hora do envio.
+- **Resposta perdida:** antes de enviar, o app procura na nuvem o mesmo número, total, rua e hora (10 minutos de tolerância) e só vincula.
+- **Recusas:** 401, 403, 408, 425, 429, 5xx e falta de internet mantêm tudo guardado. As outras recusas vão para os Logs e não travam o resto.
+- **Exclusões:** registro vinculado que sumiu da nuvem sai do PC, depois de conferido por id. Pedido não enviado nunca é removido. Se a nuvem vier vazia, ou faltar mais de 10% (mínimo de 20), nada é removido.
+- **Ids repetidos (dois PCs sem internet):** `_resolver_id_repetido` cria o registro com o próximo id livre e corrige a fila.
+- **Impressora:** `printer_*` é de cada PC; a da nuvem só vale onde não há uma configurada.
+- **Sessão:** `refresh_session` roda uma vez por vez e aproveita a sessão já renovada por outra janela. Reusar um `refresh_token` faz o Supabase encerrar a sessão.
+- **Aviso:** se falhar, os botões Sincronizar e "Atualizar lista" mostram "Não sincronizou".
+- **Login vencido:** é pedido **só ao abrir o app, nunca durante o uso** (regra do dono).
+  - `refresh_session` marca `renovacao_recusada` na sessão (memória e arquivo) quando o Supabase Auth recusa a renovação. Falta de internet, 429 e 5xx não marcam. O `is_authenticated()` continua verdadeiro, para as vendas seguirem guardadas.
+  - Na abertura, `verificar_ao_abrir` roda em paralelo com a splash (espera de no máximo 4 s) e `App.abrir_pedindo_login_se_preciso` mostra a `ScreenAuth` com o aviso e a quantidade de pedidos guardados. "Continuar offline" deixa o botão Conectar visível.
+  - A busca de atualização só começa depois que a janela principal aparece, para não travar a tela de login.
+- **Restaurar backup** esvazia a `fila_sync`: mudanças velhas não podem desfazer o que está na nuvem.

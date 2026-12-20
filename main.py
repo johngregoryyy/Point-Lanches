@@ -1,22 +1,17 @@
 import os
 import sys
-
-# Ponto de entrada imediato para subprocessos (ex.: worker do WhatsApp Web v1.2.0)
-if "--webview-worker" in sys.argv:
-    from ui._webview_worker import main as _worker_main
-    _worker_main()
-    sys.exit(0)
+import time
 
 import customtkinter as ctk
 
 from config import (
-    APPEARANCE_MODE, COLOR_THEME,
     LARGURA_JANELA, ALTURA_JANELA, TITULO_APP,
     CHECK_UPDATES_ON_STARTUP
 )
 from database.db import init_db
-from database.seed import run_all_seeds
+from database.seed import desativar_extras_legado
 from services.updater import check_updates_background
+from ui.tema import aplicar_tema
 from ui.screen_cart import ScreenCart
 from ui.screen_delivery import ScreenDelivery
 from ui.screen_payment import ScreenPayment
@@ -24,13 +19,11 @@ from ui.screen_admin import ScreenAdmin
 from ui.screen_history import ScreenHistory
 from ui.screen_balanco import ScreenBalanco
 from ui.screen_logs import ScreenLogs
-from ui.screen_kds import ScreenKDS
 from services.error_logger import setup_global_exception_handlers
 
 
-# ── Configuração global do CustomTkinter ──────────────────────────────────────
-ctk.set_appearance_mode(APPEARANCE_MODE)
-ctk.set_default_color_theme(COLOR_THEME)
+# ── Aparência global (cores, fonte e ícones) ──────────────────────────────────
+aplicar_tema()
 
 
 class App(ctk.CTk):
@@ -79,6 +72,7 @@ class App(ctk.CTk):
         self._reset_state()
         self._telas: dict[str, ctk.CTkFrame] = {}
         self._admin_window: ScreenAdmin | None = None
+        self._buscou_atualizacao = False
 
         # ── Sincronização automática com Supabase ao fechar a janela ──────────
         self.protocol("WM_DELETE_WINDOW", self._ao_fechar_aplicacao)
@@ -106,47 +100,43 @@ class App(ctk.CTk):
             on_next=lambda: self._mostrar("delivery"),
             on_admin=self._abrir_admin,
             on_logs=self._abrir_logs,
-            on_kds=self._abrir_kds,
             on_historico=self._abrir_historico,
             on_balanco=self._abrir_balanco,
             on_despesas=self._abrir_despesas,
             on_login=self._abrir_login,
             on_sync=self._recarregar_dados_sistema,
-            on_whatsapp=self._abrir_whatsapp
         )
         self._telas["delivery"] = ScreenDelivery(
             container, state=self._state,
             on_next=lambda: self._mostrar("payment"),
             on_back=lambda: self._mostrar("cart"),
             on_admin=self._abrir_admin,
-            on_kds=self._abrir_kds,
             on_historico=self._abrir_historico,
             on_balanco=self._abrir_balanco,
             on_despesas=self._abrir_despesas,
-            on_whatsapp=self._abrir_whatsapp
         )
         self._telas["payment"] = ScreenPayment(
             container, state=self._state,
             on_back=lambda: self._mostrar("delivery"),
             on_admin=self._abrir_admin,
-            on_kds=self._abrir_kds,
             on_historico=self._abrir_historico,
             on_balanco=self._abrir_balanco,
             on_despesas=self._abrir_despesas,
             on_novo_pedido=self._novo_pedido,
-            on_whatsapp=self._abrir_whatsapp
         )
 
         # Empilhar todas no mesmo grid (apenas uma visível por vez)
         for tela in self._telas.values():
             tela.grid(row=0, column=0, sticky="nsew")
 
+        # Enter avança de etapa (cada tela valida em avancar_com_enter)
+        self._enter_solto, self._enter_em = True, 0.0
+        self.bind("<Return>", self._ao_enter)
+        self.bind_all("<KeyPress-Return>", self._registrar_enter, add="+")
+        self.bind_all("<KeyRelease-Return>", self._soltar_enter, add="+")
+
         # Iniciar no cardápio
         self._mostrar("cart")
-
-        # Checagem não-bloqueante de atualização via GitHub Releases (2s após carregar a UI)
-        if CHECK_UPDATES_ON_STARTUP:
-            self.after(2000, lambda: check_updates_background(self))
 
     def mostrar_janela_principal(self):
         """Torna a janela visível e aplica zoom em telas HD."""
@@ -155,15 +145,61 @@ class App(ctk.CTk):
         if sh <= 800:
             self.after(100, lambda: self.state("zoomed"))
 
+        # Busca atualização no GitHub 2 s depois de abrir. Nunca por cima da tela de login, que ficaria travada
+        if CHECK_UPDATES_ON_STARTUP and not self._buscou_atualizacao:
+            self._buscou_atualizacao = True
+            self.after(2000, lambda: check_updates_background(self))
+
+    def abrir_pedindo_login_se_preciso(self):
+        """Só na abertura: pede o login se nunca entrou ou se ele venceu. Durante o uso, o login nunca é pedido."""
+        from services.supabase_auth import auth_manager
+        from ui.screen_auth import ScreenAuth
+
+        def _entrar():
+            self.mostrar_janela_principal()
+            self._on_login_sucesso()
+
+        def _offline():
+            self.mostrar_janela_principal()
+            self._telas["cart"]._topbar.atualizar_status_auth(False)  # deixa o botão Conectar à mão
+
+        if auth_manager.is_authenticated() and not auth_manager.sessao_vencida:
+            _entrar()  # Sessão salva: abre na hora e sincroniza em segundo plano
+            return None
+        janela = ScreenAuth(self, on_success=_entrar, on_offline=_offline)
+        janela.focus()
+        return janela
+
     # ── Navegação ─────────────────────────────────────────────────────────────
 
     def _mostrar(self, nome: str):
         """Traz a tela indicada para frente e chama on_show()."""
         tela = self._telas.get(nome)
         if tela:
-            tela.tkraise()
+            # Atualiza antes de trazer para frente: a tela já aparece pronta
             if hasattr(tela, "on_show"):
                 tela.on_show()
+            tela.tkraise()
+            self._tela_atual = tela
+            if hasattr(tela, "focar"):
+                tela.focar()
+            else:
+                self.focus_set()
+
+    def _ao_enter(self, _evento=None):
+        """Enter na janela principal: pede à tela atual para validar e avançar."""
+        if self.tk.call("grab", "current"):
+            return  # há uma janela aberta por cima
+        # Tecla segurada repete sozinha: só vale depois de soltar (ou passado 1 s, se o "soltar" se perdeu)
+        if not self._enter_solto and time.monotonic() - self._enter_em < 1.1:
+            return
+        self._tela_atual.avancar_com_enter()
+
+    def _registrar_enter(self, _evento=None):
+        self._enter_solto, self._enter_em = False, time.monotonic()
+
+    def _soltar_enter(self, _evento=None):
+        self._enter_solto = True
 
     def _abrir_admin(self, tab=None):
         """Abre o painel de ajustes com foco na frente da aplicação e sem travamento."""
@@ -173,45 +209,38 @@ class App(ctk.CTk):
             self._admin_window.focus_force()
             if tab:
                 self._admin_window.definir_aba(tab)
-            return
+            return self._admin_window
 
         self._admin_window = ScreenAdmin(
             self,
             on_refresh=self._recarregar_dados_sistema,
             initial_tab=tab
         )
+        return self._admin_window
 
     def _abrir_balanco(self):
         """Abre a janela isolada de Balanço Geral / Relatórios Financeiros."""
         balanco = ScreenBalanco(self)
         balanco.focus()
+        return balanco
 
     def _abrir_despesas(self):
         """Abre a janela dedicada de Lançamento de Despesas e Custos Operacionais."""
         from ui.screen_despesas import ScreenDespesas
         desp_win = ScreenDespesas(self)
         desp_win.focus()
+        return desp_win
 
     def _abrir_logs(self):
         """Abre a janela de diagnóstico e logs de erro do sistema."""
         logs_win = ScreenLogs(self)
         logs_win.focus()
-
-    def _abrir_kds(self):
-        """Abre a tela de KDS (Kitchen Display System) para visualização de pedidos da cozinha."""
-        kds_win = ScreenKDS(self)
-        kds_win.focus()
-
-    def _abrir_whatsapp(self):
-        """Abre o painel WhatsApp Web integrado (v1.2.0)."""
-        from ui.screen_whatsapp import ScreenWhatsApp
-        if not hasattr(self, "_whatsapp"):
-            self._whatsapp = ScreenWhatsApp(self)
-        self._whatsapp.abrir()
+        return logs_win
 
     def _recarregar_dados_sistema(self):
         """Atualiza cardápio, produtos e taxas das telas quando configurações são importadas."""
-        if "cart" in self._telas and hasattr(self._telas["cart"], "on_show"):
+        if "cart" in self._telas:
+            self._telas["cart"].recarregar()
             self._telas["cart"].on_show()
         if "delivery" in self._telas and hasattr(self._telas["delivery"], "on_show"):
             self._telas["delivery"].on_show()
@@ -220,6 +249,7 @@ class App(ctk.CTk):
         """Abre a janela de histórico de pedidos."""
         historico = ScreenHistory(self)
         historico.focus()
+        return historico
 
     def _abrir_login(self):
         """Abre a janela de autenticação com o Supabase."""
@@ -230,6 +260,7 @@ class App(ctk.CTk):
             on_offline=self._on_login_offline
         )
         auth_win.focus()
+        return auth_win
 
     def _on_login_sucesso(self):
         """Callback acionado após login bem-sucedido."""
@@ -242,7 +273,8 @@ class App(ctk.CTk):
         import threading
         def _sync_worker():
             try:
-                from services.supabase_sync import sincronizar_tudo_com_supabase
+                from services.supabase_sync import sincronizar_tudo_com_supabase, iniciar_reenvio_automatico
+                iniciar_reenvio_automatico()
                 sincronizar_tudo_com_supabase(timeout=6)
                 self.after(0, self._recarregar_dados_sistema)
             except Exception as e:
@@ -282,11 +314,11 @@ class App(ctk.CTk):
         })
 
     def _ao_fechar_aplicacao(self):
-        """Sincroniza pedidos pendentes e dados com o Supabase antes de encerrar o aplicativo."""
+        """Envia o que estiver pendente antes de encerrar. O que não der tempo sobe na próxima abertura."""
         try:
             self.withdraw()  # Oculta a janela de imediato para fechamento visual instantâneo
-            from services.supabase_sync import sincronizar_tudo_com_supabase
-            sincronizar_tudo_com_supabase(timeout=4)
+            from services.supabase_sync import enviar_pendencias
+            enviar_pendencias(timeout=4, segundos=20)
         except Exception as e:
             print(f"Aviso na sincronização ao fechar: {e}")
         finally:
@@ -296,6 +328,12 @@ class App(ctk.CTk):
 # ── Ponto de entrada ──────────────────────────────────────────────────────────
 
 def main():
+    # 0. Conferir o login em paralelo, enquanto o resto carrega
+    import threading
+    from services.supabase_auth import auth_manager
+    conferencia = threading.Thread(target=auth_manager.verificar_ao_abrir, daemon=True)
+    conferencia.start()
+
     # 1. Instanciar aplicação com janela temporariamente oculta
     app = App(start_hidden=True)
 
@@ -307,39 +345,26 @@ def main():
     splash.update_status("Verificando tabelas e migrações...")
     init_db()
 
-    # 4. Popular cardápio, taxas e configurações
+    # 4. Usar o banco local como está. Sem banco local, a base nasce vazia e o login traz os dados da nuvem
     splash.update_status("Carregando cardápio e configurações...")
-    run_all_seeds()
+    desativar_extras_legado()
 
     # 5. Montar telas e componentes do PDV
     splash.update_status("Carregando catálogo e telas do PDV...")
     app.setup_ui()
 
-    # 6. Transição suave: fechar splash e autenticar ou abrir tela principal
-    from services.supabase_auth import auth_manager
-    from ui.screen_auth import ScreenAuth
+    # 6. Fechar a splash e abrir. Com internet ruim, espera a conferência do login por no máximo 4 s e abre assim mesmo
+    limite = time.monotonic() + 4
 
-    def _iniciar_fluxo_autenticacao():
+    def _abrir():
+        if conferencia.is_alive() and time.monotonic() < limite:
+            app.after(60, _abrir)
+            return
         splash.close()
-        if auth_manager.is_authenticated():
-            # Já autenticado com sessão salva: abre IMEDIATAMENTE (0ms) e sincroniza em background
-            app.mostrar_janela_principal()
-            app._on_login_sucesso()
-        else:
-            # Não autenticado: exibe tela de login antes de abrir a tela principal
-            def _ao_sucesso():
-                app.mostrar_janela_principal()
-                app._on_login_sucesso()
+        app.abrir_pedindo_login_se_preciso()
 
-            auth_modal = ScreenAuth(
-                app,
-                on_success=_ao_sucesso,
-                on_offline=lambda: app.mostrar_janela_principal()
-            )
-            auth_modal.focus()
-
-    splash.update_status("Pronto!")
-    app.after(350, _iniciar_fluxo_autenticacao)
+    splash.update_status("Conferindo o login..." if conferencia.is_alive() else "Pronto!")
+    app.after(350, _abrir)
     app.mainloop()
 
 

@@ -3,10 +3,13 @@
 
 import customtkinter as ctk
 from database.db import listar_categorias, listar_produtos, listar_adicionais, listar_observacoes_padrao
-from ui.components.widgets import ProductCard, CartItem, ChipButton, TopBar, habilitar_feedback_clique
+from ui.components.grade import GradeCartoes
+from ui.components.widgets import CartItem, ChipButton, Quantidade, TopBar, habilitar_feedback_clique
+from ui.tema import divisor, icone, titulo_secao
 from config import (
-    COR_PRIMARIA, COR_PRIMARIA_HVR, COR_VERDE, COR_VERDE_HVR,
-    COR_CINZA_BARRA, COR_FUNDO, COR_TEXTO, COR_TEXTO_SUAVE,
+    COR_AZUL_POINT, COR_CINZA_BARRA, COR_FUNDO, COR_PRIMARIA, COR_PRIMARIA_HVR, COR_SELECAO,
+    COR_TEXTO, COR_TEXTO_SUAVE, COR_VERDE, COR_VERDE_HVR,
+    COR_DESTAQUE,
 )
 
 # Categorias que NÃO exibem adicionais
@@ -17,7 +20,7 @@ class ScreenCart(ctk.CTkFrame):
     """Tela 1 – Cardápio por categorias + Carrinho lateral."""
 
     def __init__(self, master, state: dict, on_next, on_admin,
-                 on_historico=None, on_balanco=None, on_despesas=None, on_logs=None, on_kds=None, on_login=None, on_sync=None, on_whatsapp=None, **kwargs):
+                 on_historico=None, on_balanco=None, on_despesas=None, on_logs=None, on_login=None, on_sync=None, **kwargs):
         super().__init__(master, fg_color=COR_FUNDO, **kwargs)
         self._state        = state
         self._on_next      = on_next
@@ -25,20 +28,22 @@ class ScreenCart(ctk.CTkFrame):
         self._on_balanco   = on_balanco
         self._on_despesas  = on_despesas
         self._on_logs      = on_logs
-        self._on_kds       = on_kds
         self._on_login     = on_login
         self._on_sync      = on_sync
-        self._on_whatsapp  = on_whatsapp
         self._cat_atual    = None     # None = Todos
 
         self._build_ui(on_admin)
         self._carregar_categorias()
 
     def recarregar(self):
-        """Recarrega categorias e produtos da tela de cardápio."""
-        self._carregar_categorias()
+        """Redesenha categorias e produtos, só se o cardápio do banco mudou."""
+        if self._ler_catalogo() != self._catalogo_exibido:
+            self._carregar_categorias()
         if hasattr(self, "_topbar") and hasattr(self._topbar, "atualizar_status_auth"):
             self._topbar.atualizar_status_auth()
+
+    def _ler_catalogo(self):
+        return listar_categorias(), listar_produtos()
 
     def _ao_sincronizar(self):
         """Atualiza a tela de cardápio após sincronização com o banco."""
@@ -53,211 +58,110 @@ class ScreenCart(ctk.CTkFrame):
             self, "Cardápio",
             on_admin=on_admin,
             on_logs=self._on_logs,
-            on_kds=self._on_kds,
             on_balanco=self._on_balanco,
             on_despesas=self._on_despesas,
             on_historico=self._on_historico,
             on_login=self._on_login,
             on_sync=self._ao_sincronizar,
-            on_whatsapp=self._on_whatsapp
         )
         self._topbar.pack(fill="x")
 
         body = ctk.CTkFrame(self, fg_color="transparent")
-        body.pack(fill="both", expand=True, padx=10, pady=6)
-        body.columnconfigure(0, weight=0)
+        body.pack(fill="both", expand=True, padx=12, pady=12)
         body.columnconfigure(1, weight=1)
-        body.columnconfigure(2, weight=0)
         body.rowconfigure(0, weight=1)
 
         # ── Sidebar categorias ──
-        self._sidebar = ctk.CTkScrollableFrame(
-            body, width=148, fg_color=COR_CINZA_BARRA, corner_radius=10
-        )
-        self._sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-
-        ctk.CTkLabel(
-            self._sidebar, text="CATEGORIAS",
-            font=ctk.CTkFont(size=11, weight="bold"),
-            text_color=COR_TEXTO_SUAVE
-        ).pack(pady=(8, 4), padx=6)
+        self._sidebar = ctk.CTkScrollableFrame(body, width=150, fg_color=COR_CINZA_BARRA)
+        self._sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
 
         # ── Grade de produtos ──
-        self._prod_scroll = ctk.CTkScrollableFrame(
-            body, fg_color="transparent"
-        )
-        self._prod_scroll.grid(row=0, column=1, sticky="nsew", padx=3)
+        self._grade = GradeCartoes(body, ao_clicar=self._ao_clicar_produto, colunas=3, altura=76)
+        self._grade.grid(row=0, column=1, sticky="nsew")
 
         # ── Carrinho ──
-        cart_panel = ctk.CTkFrame(
-            body, width=320, fg_color=COR_CINZA_BARRA, corner_radius=10
-        )
-        cart_panel.grid(row=0, column=2, sticky="nsew")
+        cart_panel = ctk.CTkFrame(body, width=330, fg_color=COR_CINZA_BARRA)
+        cart_panel.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
         cart_panel.pack_propagate(False)
 
-        ctk.CTkLabel(
-            cart_panel, text="🛒  CARRINHO",
-            font=ctk.CTkFont(size=14, weight="bold")
-        ).pack(pady=(10, 2))
+        topo = ctk.CTkFrame(cart_panel, fg_color="transparent")
+        topo.pack(fill="x", padx=16, pady=(12, 6))
+        titulo_secao(topo, "Pedido", "carrinho", COR_TEXTO, 15).pack(side="left")
+        self._qtd_lbl = ctk.CTkLabel(topo, text="", font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE)
+        self._qtd_lbl.pack(side="right")
 
-        self._cart_scroll = ctk.CTkScrollableFrame(
-            cart_panel, fg_color="transparent"
-        )
-        self._cart_scroll.pack(fill="both", expand=True, padx=6)
-
+        # Rodapé primeiro: o total e o botão nunca saem da tela
         cart_footer = ctk.CTkFrame(cart_panel, fg_color="transparent")
-        cart_footer.pack(fill="x", padx=10, pady=6)
-
-        self._subtotal_lbl = ctk.CTkLabel(
-            cart_footer, text="Subtotal: R$ 0,00",
-            font=ctk.CTkFont(size=15, weight="bold")
-        )
-        self._subtotal_lbl.pack(anchor="e", pady=(0, 6))
+        cart_footer.pack(side="bottom", fill="x", padx=16, pady=(4, 14))
+        divisor(cart_footer).pack(fill="x", pady=(0, 8))
+        linha = ctk.CTkFrame(cart_footer, fg_color="transparent")
+        linha.pack(fill="x", pady=(0, 10))
+        ctk.CTkLabel(linha, text="Subtotal", font=ctk.CTkFont(size=14), text_color=COR_TEXTO_SUAVE).pack(side="left")
+        self._subtotal_lbl = ctk.CTkLabel(linha, text="R$ 0,00", font=ctk.CTkFont(size=22, weight="bold"))
+        self._subtotal_lbl.pack(side="right")
 
         self._btn_avancar = ctk.CTkButton(
-            cart_footer,
-            text="Avançar para Entrega  ➜",
-            height=46,
-            font=ctk.CTkFont(size=14, weight="bold"),
-            fg_color=COR_VERDE, hover_color=COR_VERDE_HVR,
-            corner_radius=10,
-            state="disabled",
-            command=self._avancar
+            cart_footer, text="Avançar para entrega", image=icone("avancar", 16), compound="right",
+            height=48, font=ctk.CTkFont(size=15, weight="bold"),
+            fg_color=COR_VERDE, hover_color=COR_VERDE_HVR, corner_radius=10,
+            state="disabled", command=self._avancar
         )
         self._btn_avancar.pack(fill="x")
         habilitar_feedback_clique(self._btn_avancar, cor_flash=COR_VERDE_HVR, debounce_ms=250)
 
+        self._cart_scroll = ctk.CTkScrollableFrame(cart_panel, fg_color="transparent", corner_radius=0)
+        self._cart_scroll.pack(fill="both", expand=True, padx=(8, 2))
+        self._vazio_lbl = ctk.CTkLabel(
+            self._cart_scroll, text="Nenhum item ainda.\nClique em um produto para adicionar.",
+            font=ctk.CTkFont(size=13), text_color=COR_TEXTO_SUAVE
+        )
+        self._linhas_carrinho: list[tuple[dict, CartItem]] = []
+
     # ── Categorias ────────────────────────────────────────────────────────────
 
     def _carregar_categorias(self):
-        for w in self._sidebar.winfo_children():
-            if isinstance(w, ctk.CTkButton):
-                w.destroy()
-
-        cats = listar_categorias()
+        self._catalogo_exibido = cats, produtos = self._ler_catalogo()
         self._cat_bebida_map = {c["nome"].lower(): bool(c.get("eh_bebida", 0)) for c in cats}
+        por_categoria: dict[int, list[dict]] = {}
+        for prod in produtos:
+            por_categoria.setdefault(prod["categoria_id"], []).append({
+                "chave": prod["id"], "titulo": prod["nome"],
+                "sub": f"R$ {prod['preco']:.2f}".replace(".", ","), "produto": prod,
+            })
+        self._secoes = {c["id"]: (c["nome"], por_categoria.get(c["id"], [])) for c in cats}
 
-        # ── Botão "Todos" primeiro ──
-        btn_todos = ctk.CTkButton(
-            self._sidebar,
-            text="⊞  Todos",
-            height=38, corner_radius=8,
-            font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color=COR_PRIMARIA,
-            hover_color=COR_PRIMARIA_HVR,
-            anchor="w",
-            command=lambda: self._selecionar_todos()
-        )
-        btn_todos.pack(fill="x", padx=4, pady=2)
-        habilitar_feedback_clique(btn_todos, cor_flash=COR_PRIMARIA_HVR, debounce_ms=150)
-        self._btn_todos = btn_todos
-
-        self._cat_btns: list[ctk.CTkButton] = []
-        for cat in cats:
+        for w in self._sidebar.winfo_children():
+            w.destroy()
+        self._cat_btns: dict[int | None, ctk.CTkButton] = {}
+        for cat_id, nome in [(None, "Todos"), *((c["id"], c["nome"]) for c in cats)]:
             btn = ctk.CTkButton(
-                self._sidebar,
-                text=cat["nome"],
-                height=38, corner_radius=8,
-                font=ctk.CTkFont(size=12),
-                fg_color="transparent",
-                hover_color="#3A3A3A",
-                anchor="w",
-                command=lambda c=cat: self._selecionar_categoria(c)
+                self._sidebar, text=nome, height=38, anchor="w", font=ctk.CTkFont(size=13, weight="bold"),
+                fg_color="transparent", hover_color=COR_SELECAO, text_color=COR_TEXTO_SUAVE,
+                command=lambda cid=cat_id: self._selecionar_categoria(cid)
             )
-            btn.pack(fill="x", padx=4, pady=2)
-            habilitar_feedback_clique(btn, cor_flash="#444444", debounce_ms=150)
-            self._cat_btns.append(btn)
+            btn.pack(fill="x", padx=2, pady=2)
+            self._cat_btns[cat_id] = btn
 
-        # Iniciar na aba "Todos"
-        self._selecionar_todos()
+        # Continua na categoria que estava aberta, se ela ainda existir
+        self._selecionar_categoria(self._cat_atual if self._cat_atual in self._cat_btns else None)
 
-    def _selecionar_todos(self):
-        self._cat_atual = None
-        self._btn_todos.configure(fg_color=COR_PRIMARIA)
-        for btn in self._cat_btns:
-            btn.configure(fg_color="transparent")
-        self._carregar_produtos_todos()
+    def _selecionar_categoria(self, cat_id: int | None):
+        """Mostra uma categoria, ou todas quando cat_id é None."""
+        for cid in {getattr(self, "_cat_marcada", None), cat_id}:
+            if cid in self._cat_btns:
+                ativo = cid == cat_id
+                self._cat_btns[cid].configure(
+                    fg_color=COR_PRIMARIA if ativo else "transparent",
+                    hover_color=COR_PRIMARIA_HVR if ativo else COR_SELECAO,
+                    text_color="#FFFFFF" if ativo else COR_TEXTO_SUAVE)
+        self._cat_atual = self._cat_marcada = cat_id
+        self._grade.mostrar(list(self._secoes.values()) if cat_id is None else [self._secoes[cat_id]])
 
-    def _selecionar_categoria(self, cat: dict):
-        self._cat_atual = cat
-        self._btn_todos.configure(fg_color="transparent")
-        for btn in self._cat_btns:
-            btn.configure(
-                fg_color=COR_PRIMARIA if btn.cget("text") == cat["nome"] else "transparent"
-            )
-        self._carregar_produtos(cat["id"])
-
-    # ── Grade de produtos ─────────────────────────────────────────────────────
-
-    def _carregar_produtos_todos(self):
-        """Modo 'Todos': agrupa por categoria com cabeçalho."""
-        for w in self._prod_scroll.winfo_children():
-            w.destroy()
-
-        COLS = 3
-        for c in range(COLS):
-            self._prod_scroll.columnconfigure(c, weight=1)
-
-        cats = listar_categorias()
-        current_row = 0
-
-        for cat in cats:
-            produtos = listar_produtos(cat["id"])
-            if not produtos:
-                continue
-
-            # Cabeçalho da categoria
-            ctk.CTkLabel(
-                self._prod_scroll,
-                text=f"── {cat['nome'].upper()} ──",
-                font=ctk.CTkFont(size=12, weight="bold"),
-                text_color=COR_PRIMARIA,
-                anchor="w"
-            ).grid(
-                row=current_row, column=0, columnspan=COLS,
-                sticky="ew", padx=8, pady=(14, 2)
-            )
-            current_row += 1
-
-            for i, prod in enumerate(produtos):
-                col = i % COLS
-                if i > 0 and col == 0:
-                    current_row += 1
-                card = ProductCard(
-                    self._prod_scroll,
-                    nome=prod["nome"],
-                    preco=prod["preco"],
-                    descricao=prod.get("descricao", ""),
-                    categoria=prod.get("categoria", ""),
-                    eh_bebida=bool(prod.get("eh_bebida", 0)),
-                    on_click=self._abrir_modal_item
-                )
-                card.grid(row=current_row, column=col, padx=8, pady=8, sticky="nsew")
-
-            current_row += 1  # espaço após última linha da categoria
-
-    def _carregar_produtos(self, categoria_id: int):
-        """Modo categoria única: grade simples 3 colunas."""
-        for w in self._prod_scroll.winfo_children():
-            w.destroy()
-
-        COLS = 3
-        for c in range(COLS):
-            self._prod_scroll.columnconfigure(c, weight=1)
-
-        produtos = listar_produtos(categoria_id)
-        for i, prod in enumerate(produtos):
-            row, col = divmod(i, COLS)
-            card = ProductCard(
-                self._prod_scroll,
-                nome=prod["nome"],
-                preco=prod["preco"],
-                descricao=prod.get("descricao", ""),
-                categoria=prod.get("categoria", ""),
-                eh_bebida=bool(prod.get("eh_bebida", 0)),
-                on_click=self._abrir_modal_item
-            )
-            card.grid(row=row, column=col, padx=8, pady=8, sticky="nsew")
+    def _ao_clicar_produto(self, item: dict):
+        prod = item["produto"]
+        self._abrir_modal_item(
+            prod["nome"], prod["preco"], prod.get("descricao") or "",
+            prod.get("categoria") or "", bool(prod.get("eh_bebida", 0)))
 
     # ── Modal de adição ───────────────────────────────────────────────────────
 
@@ -298,59 +202,30 @@ class ScreenCart(ctk.CTkFrame):
         qty_var         = ctk.IntVar(value=1)
 
         # ── 1. RODAPÉ FIXO NO FUNDO (SEMPRE VISÍVEL 100% DO TEMPO) ──
-        footer = ctk.CTkFrame(modal, fg_color="#181818", height=66, corner_radius=0)
+        footer = ctk.CTkFrame(modal, fg_color=COR_CINZA_BARRA, height=70, corner_radius=0)
         footer.pack(side="bottom", fill="x")
         footer.pack_propagate(False)
 
         foot_row = ctk.CTkFrame(footer, fg_color="transparent")
-        foot_row.pack(fill="both", expand=True, padx=12, pady=8)
+        foot_row.pack(fill="both", expand=True, padx=16, pady=12)
         foot_row.columnconfigure(0, weight=0)
         foot_row.columnconfigure(1, weight=1)
 
         # Seletor de quantidade no rodapé
-        qty_frame = ctk.CTkFrame(foot_row, fg_color="#262626", corner_radius=10)
-        qty_frame.grid(row=0, column=0, padx=(0, 14), sticky="w")
-
-        ctk.CTkLabel(
-            qty_frame, text="Qtd:",
-            font=ctk.CTkFont(size=14, weight="bold")
-        ).pack(side="left", padx=(10, 4), pady=4)
-
-        def _dec_qty():
-            if qty_var.get() > 1:
-                qty_var.set(qty_var.get() - 1)
-                _recalcular_preco_total()
-
-        def _inc_qty():
-            qty_var.set(qty_var.get() + 1)
+        def _mudar_qtd(valor: int):
+            qty_var.set(valor)
             _recalcular_preco_total()
 
-        btn_modal_dec = ctk.CTkButton(
-            qty_frame, text="−", width=38, height=38,
-            font=ctk.CTkFont(size=20, weight="bold"), corner_radius=8,
-            fg_color="#3A3A3A", hover_color="#4A4A4A",
-            command=_dec_qty
-        )
-        btn_modal_dec.pack(side="left", padx=3, pady=4)
-        habilitar_feedback_clique(btn_modal_dec, cor_flash="#5A2828", debounce_ms=100)
-
-        qty_lbl = ctk.CTkLabel(
-            qty_frame, textvariable=qty_var,
-            font=ctk.CTkFont(size=18, weight="bold"), width=34
-        )
-        qty_lbl.pack(side="left", padx=2)
-
-        btn_modal_inc = ctk.CTkButton(
-            qty_frame, text="+", width=38, height=38,
-            font=ctk.CTkFont(size=20, weight="bold"), corner_radius=8,
-            fg_color=COR_VERDE, hover_color=COR_VERDE_HVR,
-            command=_inc_qty
-        )
-        btn_modal_inc.pack(side="left", padx=(3, 10), pady=4)
-        habilitar_feedback_clique(btn_modal_inc, cor_flash=COR_VERDE_HVR, debounce_ms=100)
+        seletor_qtd = Quantidade(foot_row, 1, _mudar_qtd, largura=150, altura=46, tamanho=18, cor_fundo=COR_CINZA_BARRA)
+        seletor_qtd.grid(row=0, column=0, padx=(0, 14))
+        # Teclado: um número antes do Enter define a quantidade. Clicar no seletor tira o foco da observação
+        modal.bind("<Key>", seletor_qtd.digitar)
+        seletor_qtd.bind("<Button-1>", lambda e: modal.focus_set(), add="+")
 
         # Botão confirmar no rodapé
         def confirmar():
+            if not modal.winfo_exists():
+                return
             extra = sum(a["preco"] for a in adicionais_selecionados)
             partes_obs = []
             if adicionais_selecionados:
@@ -370,42 +245,37 @@ class ScreenCart(ctk.CTkFrame):
                 eh_bebida=is_bebida
             )
             modal.destroy()
+            self.winfo_toplevel().focus_force()  # o próximo Enter já vale para a tela
 
         btn_confirmar = ctk.CTkButton(
             foot_row,
-            text="✔  Adicionar ao Carrinho",
-            height=42,
-            font=ctk.CTkFont(size=14, weight="bold"),
-            fg_color=COR_PRIMARIA, hover_color=COR_PRIMARIA_HVR,
+            text="Adicionar",
+            height=46,
+            font=ctk.CTkFont(size=15, weight="bold"),
+            fg_color=COR_VERDE, hover_color=COR_VERDE_HVR,
             corner_radius=10,
             command=confirmar
         )
         btn_confirmar.grid(row=0, column=1, sticky="ew")
-        habilitar_feedback_clique(btn_confirmar, cor_flash=COR_VERDE, debounce_ms=250)
+        habilitar_feedback_clique(btn_confirmar, cor_flash=COR_VERDE_HVR, debounce_ms=250)
 
         # ── 2. ÁREA ROLÁVEL CENTRAL (CABEÇALHO + OBS + ADICIONAIS) ──
-        scroll = ctk.CTkScrollableFrame(modal, fg_color="transparent")
+        scroll = ctk.CTkScrollableFrame(modal, fg_color="transparent", corner_radius=0)
         scroll.pack(side="top", fill="both", expand=True, padx=10, pady=(6, 2))
 
+        topo = ctk.CTkFrame(scroll, fg_color="transparent")
+        topo.pack(fill="x", padx=14, pady=(6, 0))
+        preco_base_lbl = ctk.CTkLabel(topo, text="", font=ctk.CTkFont(size=18, weight="bold"), text_color=COR_AZUL_POINT)
+        preco_base_lbl.pack(side="right", anchor="n")
         ctk.CTkLabel(
-            scroll, text=nome,
-            font=ctk.CTkFont(size=18, weight="bold")
-        ).pack(pady=(4, 2))
-
-        preco_base_lbl = ctk.CTkLabel(
-            scroll, text=f"R$ {preco:.2f}".replace(".", ","),
-            font=ctk.CTkFont(size=15, weight="bold"),
-            text_color=COR_PRIMARIA
-        )
-        preco_base_lbl.pack(pady=(0, 2))
+            topo, text=nome, font=ctk.CTkFont(size=20, weight="bold"), anchor="w", justify="left", wraplength=mw - 250
+        ).pack(side="left")
 
         if descricao:
             ctk.CTkLabel(
-                scroll, text=descricao,
-                font=ctk.CTkFont(size=12),
-                text_color=COR_TEXTO_SUAVE,
-                wraplength=620
-            ).pack(pady=(0, 10), padx=14)
+                scroll, text=descricao, font=ctk.CTkFont(size=13), text_color=COR_TEXTO_SUAVE,
+                anchor="w", justify="left", wraplength=mw - 70
+            ).pack(fill="x", pady=(2, 8), padx=14)
 
         def _recalcular_preco_total():
             extra = sum(a["preco"] for a in adicionais_selecionados)
@@ -418,7 +288,7 @@ class ScreenCart(ctk.CTkFrame):
                      (f"  (+R$ {extra:.2f})".replace(".", ",") if extra > 0 else "")
             )
             btn_confirmar.configure(
-                text=f"✔  Adicionar ao Carrinho  •  R$ {tot_geral:.2f}".replace(".", ",")
+                text=f"Adicionar ao pedido   R$ {tot_geral:.2f}".replace(".", ",")
             )
 
         def _atualizar_obs_field():
@@ -434,7 +304,7 @@ class ScreenCart(ctk.CTkFrame):
             obs_rapidas_db = listar_observacoes_padrao(apenas_ativas=True)
             if obs_rapidas_db:
                 ctk.CTkLabel(
-                    scroll, text="Observações rápidas:",
+                    scroll, text="Observações rápidas",
                     font=ctk.CTkFont(size=13, weight="bold")
                 ).pack(anchor="w", padx=14, pady=(4, 2))
 
@@ -459,7 +329,7 @@ class ScreenCart(ctk.CTkFrame):
 
         # Campo de observação livre
         ctk.CTkLabel(
-            scroll, text="Observação livre:",
+            scroll, text="Outra observação",
             font=ctk.CTkFont(size=12), text_color=COR_TEXTO_SUAVE
         ).pack(anchor="w", padx=14, pady=(8, 0))
 
@@ -478,7 +348,7 @@ class ScreenCart(ctk.CTkFrame):
             if adicionais_db:
                 ctk.CTkLabel(
                     scroll,
-                    text="Adicionais:",
+                    text="Adicionais",
                     font=ctk.CTkFont(size=13, weight="bold")
                 ).pack(anchor="w", padx=14, pady=(4, 2))
 
@@ -497,7 +367,7 @@ class ScreenCart(ctk.CTkFrame):
                     _recalcular_preco_total()
 
                 for idx, ad in enumerate(adicionais_db):
-                    label_add = f"+{ad['nome']} R$ {ad['preco']:.2f}".replace(".", ",")
+                    label_add = f"{ad['nome']}  + R$ {ad['preco']:.2f}".replace(".", ",")
                     chip = ChipButton(
                         add_frame,
                         text=label_add,
@@ -510,7 +380,8 @@ class ScreenCart(ctk.CTkFrame):
 
         # ── Bind Enter → confirmar em todo o modal (v1.2.0) ──────────────────
         # Permite que o operador pressione Enter para confirmar sem usar o mouse
-        modal.bind("<Return>", lambda e: confirmar())
+        # after_idle: a janela só fecha depois que o app registra a tecla (Enter segurado não avança de tela)
+        modal.bind("<Return>", lambda e: modal.after_idle(confirmar))
 
     # ── Carrinho ──────────────────────────────────────────────────────────────
 
@@ -529,33 +400,63 @@ class ScreenCart(ctk.CTkFrame):
         self._renderizar_carrinho()
 
     def _renderizar_carrinho(self):
-        for w in self._cart_scroll.winfo_children():
-            w.destroy()
-        for item in self._state.get("carrinho", []):
-            CartItem(
+        """Deixa as linhas iguais ao carrinho, criando ou removendo só o que mudou."""
+        carrinho = self._state.get("carrinho", [])
+        novas = []
+        for item, linha in self._linhas_carrinho:
+            if any(item is atual for atual in carrinho):
+                novas.append((item, linha))
+            else:
+                linha.destroy()
+        for item in carrinho[len(novas):]:
+            linha = CartItem(
                 self._cart_scroll, item,
                 on_change=self._atualizar_subtotal,
                 on_remove=self._remover_item
-            ).pack(fill="x", pady=4)
+            )
+            linha.pack(fill="x", pady=(0, 8), padx=(4, 2))
+            novas.append((item, linha))
+        adicionou = len(novas) > len(self._linhas_carrinho)
+        self._linhas_carrinho = novas
+
+        if carrinho:
+            self._vazio_lbl.pack_forget()
+        elif not self._vazio_lbl.winfo_manager():
+            self._vazio_lbl.pack(pady=60)
         self._atualizar_subtotal()
+        if adicionou:  # o item novo entra no fim da lista: rola até ele
+            self.after_idle(self._rolar_carrinho_ao_fim)
+
+    def _rolar_carrinho_ao_fim(self):
+        self._cart_scroll.update_idletasks()
+        self._cart_scroll._parent_canvas.yview_moveto(1.0)
 
     def _atualizar_subtotal(self):
         carrinho = self._state.get("carrinho", [])
         sub = sum(i["quantidade"] * i["preco_unit"] for i in carrinho)
+        qtd = sum(i["quantidade"] for i in carrinho)
         self._state["subtotal"] = sub
-        self._subtotal_lbl.configure(
-            text=f"Subtotal: R$ {sub:.2f}".replace(".", ",")
-        )
-        self._btn_avancar.configure(
-            state="normal" if carrinho else "disabled"
-        )
+        self._subtotal_lbl.configure(text=f"R$ {sub:.2f}".replace(".", ","))
+        self._qtd_lbl.configure(text=f"{qtd} {'item' if qtd == 1 else 'itens'}" if qtd else "")
+        estado = "normal" if carrinho else "disabled"
+        if self._btn_avancar.cget("state") != estado:
+            self._btn_avancar.configure(state=estado)
 
     def _remover_item(self, item: dict):
-        self._state["carrinho"].remove(item)
+        # Compara pelo próprio objeto: dois itens iguais são linhas diferentes
+        self._state["carrinho"][:] = [i for i in self._state["carrinho"] if i is not item]
         self._renderizar_carrinho()
 
     def _avancar(self):
         self._on_next()
+
+    def avancar_com_enter(self):
+        if self._state.get("carrinho"):
+            self._avancar()
+            return
+        # Pedido vazio: destaca o aviso que já está na tela
+        self._vazio_lbl.configure(text_color=COR_DESTAQUE)
+        self.after(1500, lambda: self._vazio_lbl.configure(text_color=COR_TEXTO_SUAVE))
 
     def on_show(self):
         """Chamado quando a tela fica visível (transição instantânea sem recriar widgets do catálogo)."""

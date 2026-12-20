@@ -5,6 +5,8 @@ import os
 import sys
 import json
 import ssl
+import threading
+import time
 import urllib.request
 import urllib.error
 from typing import Optional, Tuple, Dict, Any
@@ -63,6 +65,7 @@ class SupabaseAuthManager:
             cls._instance = super().__new__(cls)
             cls._instance._session = None
             cls._instance._listeners = []
+            cls._instance._lock = threading.Lock()
             cls._instance._carregar_sessao_salva()
         return cls._instance
 
@@ -94,15 +97,64 @@ class SupabaseAuthManager:
         """Verifica se há sessão autenticada ativa."""
         return bool(self._session and self._session.get("access_token"))
 
+    @property
+    def sessao_vencida(self) -> bool:
+        """True quando o Supabase recusou renovar a sessão salva: só um novo login resolve. Falta de internet não conta."""
+        s = self._session
+        if not s:
+            return False
+        return bool(s.get("renovacao_recusada")) or (not s.get("refresh_token") and (s.get("expires_at") or 0) <= time.time())
+
+    def verificar_ao_abrir(self):
+        """Chamado só na abertura do app: renova a sessão se o token venceu, para saber se é preciso pedir o login."""
+        s = self._session
+        if s and not self.sessao_vencida and time.time() >= (s.get("expires_at") or 0) - 60:
+            self.refresh_session(s.get("access_token"))
+
+    def _marcar_recusada(self):
+        """Guarda a recusa também no arquivo, para o login ser pedido na próxima abertura."""
+        self._session["renovacao_recusada"] = True
+        try:
+            caminho = _get_auth_file_path()
+            with open(caminho, "r", encoding="utf-8") as f:
+                salva = json.load(f)
+            if salva.get("refresh_token") == self._session.get("refresh_token"):
+                with open(caminho, "w", encoding="utf-8") as f:
+                    json.dump(self._session, f)
+        except Exception:
+            pass
+
     def get_user_email(self) -> str:
         """Retorna o e-mail do usuário autenticado ou vazio."""
         if self._session and "user" in self._session:
             return self._session["user"].get("email", "")
         return ""
 
-    def refresh_session(self) -> bool:
-        """Renova o token JWT de acesso utilizando o refresh_token salvo."""
-        if not self._session or not self._session.get("refresh_token"):
+    def refresh_session(self, token_recusado: str = None) -> bool:
+        """
+        Renova o token de acesso com o refresh_token salvo. Uma renovação por vez: cada refresh_token só vale
+        uma vez, e usar o mesmo de novo faz o Supabase encerrar a sessão.
+        """
+        with self._lock:
+            if token_recusado and self._session and self._session.get("access_token") != token_recusado:
+                return True  # Outra consulta acabou de renovar
+            return self._adotar_sessao_do_arquivo() or self._renovar()
+
+    def _adotar_sessao_do_arquivo(self) -> bool:
+        """Outra janela do app neste PC pode já ter renovado a mesma sessão: usa a dela."""
+        try:
+            with open(_get_auth_file_path(), "r", encoding="utf-8") as f:
+                salva = json.load(f)
+            if (salva["access_token"] != self._session["access_token"] and salva["user"]["id"] == self._session["user"]["id"]
+                    and salva["expires_at"] > max(self._session.get("expires_at") or 0, time.time() + 60)):
+                self._session = salva
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _renovar(self) -> bool:
+        if not self._session or not self._session.get("refresh_token") or self.sessao_vencida:
             return False
 
         url, key = _get_credentials()
@@ -125,17 +177,29 @@ class SupabaseAuthManager:
                 except Exception:
                     pass
                 return True
+        except urllib.error.HTTPError as e:
+            # Só a recusa do próprio Supabase Auth vence a sessão. Um 403 de roteador, 429 ou 5xx é passageiro
+            try:
+                erro = json.loads(e.read().decode("utf-8"))
+                recusou = e.code in (400, 401, 403) and bool(erro.get("error_code") or erro.get("error"))
+            except Exception:
+                recusou = False
+            if recusou:
+                if self._adotar_sessao_do_arquivo():
+                    return True  # Outra janela do app renovou neste meio-tempo
+                self._marcar_recusada()
+            print(f"Falha ao renovar token Supabase: {e}")
+            return False
         except Exception as e:
             print(f"Falha ao renovar token Supabase: {e}")
             return False
 
     def get_auth_headers(self) -> Dict[str, str]:
         """Retorna headers para requisições autenticadas no Supabase REST com auto-renovação de token."""
-        import time
         if self.is_authenticated():
             expires_at = self._session.get("expires_at")
             if expires_at and time.time() >= (expires_at - 60):
-                self.refresh_session()
+                self.refresh_session(self._session.get("access_token"))
 
         url, key = _get_credentials()
         headers = {
