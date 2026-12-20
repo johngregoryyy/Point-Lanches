@@ -1,6 +1,7 @@
 # printer/ticket_formatter.py - Formatação ESC/POS Elgin i8 (80mm / 48 colunas / Destaque 2X)
 # =============================================================================
 
+import re
 import textwrap
 from datetime import datetime
 from printer.escpos_printer import (
@@ -8,14 +9,9 @@ from printer.escpos_printer import (
     CMD_BOLD_ON, CMD_BOLD_OFF, CMD_FEED_LINE, CMD_CUT,
     CMD_CODEPAGE_CP850
 )
-from config import ESTABELECIMENTO, TELEFONES, CIDADE, PRINTER_COLUMNS
+from config import ESTABELECIMENTO, TELEFONES, PRINTER_COLUMNS
 
 COL     = PRINTER_COLUMNS          # 48 colunas (modo normal)
-COL_2X  = COL // 2                 # 24 colunas (modo dupla largura/altura)
-
-# Comandos ESC/POS de fonte expandida
-CMD_2X_ON   = b'\x1d!\x11'         # GS ! \x11 (dupla altura e dupla largura)
-CMD_2X_OFF  = b'\x1d!\x00\x1b!\x00' # GS ! \x00 + ESC ! \x00 (retorno à fonte padrão)
 
 # Comandos ESC/POS de fonte aumentada para Itens do Pedido e Observações
 # Utiliza Altura Dupla (GS ! \x01), aumentando a altura do caractere em 100% com
@@ -23,6 +19,10 @@ CMD_2X_OFF  = b'\x1d!\x00\x1b!\x00' # GS ! \x00 + ESC ! \x00 (retorno à fonte p
 CMD_ITEM_ON  = b'\x1d!\x01\x1bE\x01'          # GS ! \x01 (Altura Dupla) + Negrito
 CMD_OBS_ON   = b'\x1d!\x01\x1bE\x00'          # GS ! \x01 (Altura Dupla)
 CMD_ITEM_OFF = b'\x1d!\x00\x1b!\x00\x1bE\x00' # Retorno à fonte padrão
+
+# Letras brancas em fundo preto
+CMD_INVERTIDO_ON  = b'\x1dB\x01'
+CMD_INVERTIDO_OFF = b'\x1dB\x00'
 
 
 def _linha(char="=") -> bytes:
@@ -64,18 +64,6 @@ def _col2(left: str, right: str, bold=False) -> bytes:
     return data
 
 
-def _col2_item(left: str, right: str, bold: bool = True) -> bytes:
-    """
-    Imprime 2 colunas com o mesmo tamanho aumentado dos itens de comida
-    (GS ! \x01: Altura Dupla + Negrito em 48 colunas).
-    """
-    right = right[-COL:]
-    left  = left[:COL - len(right)]
-    line  = left.ljust(COL - len(right)) + right
-    cmd_bold = CMD_BOLD_ON if bold else CMD_BOLD_OFF
-    return CMD_ALIGN_LEFT + CMD_ITEM_ON + cmd_bold + _encode(line[:COL]) + CMD_FEED_LINE + CMD_ITEM_OFF
-
-
 def _col3(qty: str, name: str, val: str) -> bytes:
     """4 + (COL-12) + 8 = COL colunas."""
     qty_w  = 4
@@ -85,23 +73,43 @@ def _col3(qty: str, name: str, val: str) -> bytes:
     return CMD_ALIGN_LEFT + _encode(line[:COL]) + CMD_FEED_LINE
 
 
-def _imprimir_2x(linhas: list[str]) -> bytes:
+def _grande(texto: str, largura: int = 2, altura: int = 2, centro: bool = False, invertido: bool = False) -> bytes:
     """
-    Imprime lista de linhas em fonte expandida / dobro do tamanho (GS ! \x11),
-    quebrando em no máximo 24 caracteres por linha sem cortar palavras.
-    Desativa o modo expandido imediatamente após o término.
+    Texto em negrito, ampliado 'largura' x 'altura' vezes (GS ! n), quebrado sem cortar palavras.
+    Invertido: letras brancas numa faixa preta de ponta a ponta (GS B 1).
     """
-    buf = CMD_2X_ON + CMD_ALIGN_LEFT
-    for texto in linhas:
-        if not texto:
-            continue
-        partes = textwrap.wrap(texto, width=COL_2X)
-        if not partes:
-            partes = [texto]
-        for p in partes:
-            buf += _encode(p[:COL_2X]) + CMD_FEED_LINE
-    buf += CMD_2X_OFF + CMD_ALIGN_LEFT
-    return buf
+    col = COL // largura
+    buf = CMD_ALIGN_LEFT + CMD_BOLD_ON + b"\x1d!" + bytes([(largura - 1) << 4 | (altura - 1)])
+    if invertido:
+        buf += CMD_INVERTIDO_ON
+    for parte in textwrap.wrap(texto, width=col) or [""]:
+        if centro or invertido:
+            parte = parte.center(col)
+        buf += _encode(parte if invertido else parte.rstrip()) + CMD_FEED_LINE
+    if invertido:
+        buf += CMD_INVERTIDO_OFF
+    return buf + CMD_ITEM_OFF
+
+
+def _grande_2_lados(esquerda: str, direita: str, largura: int = 2, altura: int = 2) -> bytes:
+    """Texto à esquerda e valor à direita. Se não couber, o valor desce para a linha de baixo."""
+    col = COL // largura
+    linhas = textwrap.wrap(esquerda, width=col) or [""]
+    if len(linhas[-1]) + 1 + len(direita) <= col:
+        linhas[-1] = linhas[-1].ljust(col - len(direita)) + direita
+    else:
+        linhas.append(direita.rjust(col))
+    return (CMD_ALIGN_LEFT + CMD_BOLD_ON + b"\x1d!" + bytes([(largura - 1) << 4 | (altura - 1)])
+            + b"".join(_encode(l) + CMD_FEED_LINE for l in linhas) + CMD_ITEM_OFF)
+
+
+def _destaque(texto: str) -> bytes:
+    """Maior tamanho que cabe em uma linha: 3x3 até 16 letras; acima disso, 2x3."""
+    return _grande(texto, 3 if len(texto) <= COL // 3 else 2, 3)
+
+
+def _reais(valor) -> str:
+    return f"R$ {float(valor or 0):.2f}".replace(".", ",")
 
 
 def _formatar_item_aumentado(qtd_str: str, nome: str, val_str: str, obs: str = "") -> bytes:
@@ -176,180 +184,123 @@ def pedido_do_banco_para_ticket(p: dict) -> dict:
         "forma_pgto":   p.get("forma_pgto") or "",
         "valor_pago":   p.get("valor_pago") or 0,
         "troco":        p.get("troco") or 0,
+        "criado_em":    p.get("criado_em") or "",
     }
 
 
 def formatar_ticket(pedido: dict, itens: list, numero: int) -> bytes:
     """
-    Gera os bytes ESC/POS completos com:
-    - Bloco de Endereço em fonte expandida 2X (GS ! \x11)
-    - Itens da categoria Bebidas em fonte expandida 2X (GS ! \x11)
-    - Bloco de Pagamento (e status PIX) em fonte expandida 2X (GS ! \x11)
-    - Retorno imediato à fonte padrão antes das demais seções
-    - Corte final com guilhotina (GS V 0)
+    Gera os bytes ESC/POS do cupom. O entregador precisa ler sem esforço: endereço, total e pagamento saem nas
+    maiores letras, e pedido com bebida termina com um aviso em faixa preta.
     """
-    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    try:  # Reimpressão: vale a data da venda
+        data = datetime.strptime(str(pedido.get("criado_em") or "")[:16].replace("T", " "), "%Y-%m-%d %H:%M")
+    except ValueError:
+        data = datetime.now()
 
-    # Separar bebidas e outros produtos
     bebidas = [i for i in itens if _is_bebida(i)]
     outros  = [i for i in itens if not _is_bebida(i)]
 
-    buf = b""
+    buf = CMD_INIT + CMD_CODEPAGE_CP850  # CP850 garante ç, ã, õ, é, ê, ü na Elgin i8
 
-    # ── 1. Inicialização + Seleção de Code Page para acentuação correta ──
-    buf += CMD_INIT
-    buf += CMD_CODEPAGE_CP850  # Garante ç, ã, õ, é, ê, ü na Elgin i8
-
-    # ── 2. Cabeçalho do Estabelecimento ──
-    buf += _linha("=")
-    buf += CMD_ALIGN_CENTER + CMD_BOLD_ON
-    # Nome em destaque 2X centralizado (COL_2X = 24 chars)
-    buf += CMD_2X_ON
-    buf += _encode(ESTABELECIMENTO.center(COL_2X)) + CMD_FEED_LINE
-    buf += CMD_2X_OFF + CMD_BOLD_OFF
+    # ── 1. Cabeçalho ──
+    buf += _grande(ESTABELECIMENTO, centro=True)
     buf += _centro(TELEFONES)
+    buf += _centro("DOCUMENTO NÃO FISCAL")
     buf += _linha("=")
+    buf += _grande_2_lados(f"PEDIDO #{numero:03d}", data.strftime("%H:%M"))
+    buf += _esquerda(data.strftime("%d/%m/%Y"))
 
-    # ── 3. Número e Hora do Pedido ──
-    buf += _col2(f"PEDIDO: #{numero:03d}", f"HORA: {agora}")
-    buf += _linha("-")
+    # ── 2. Cliente (só o que foi informado) ──
+    nome_cli = (pedido.get("cliente_nome") or "").strip().upper()
+    fone_cli = (pedido.get("cliente_fone") or "").strip()
+    if nome_cli:
+        buf += _grande(nome_cli)
+    if fone_cli:
+        buf += _grande(f"FONE {fone_cli}")
 
-    # ── 4. Dados Básicos do Cliente ──
-    nome_cli = pedido.get("cliente_nome", "").strip().upper() or "NÃO INFORMADO"
-    fone_cli = pedido.get("cliente_fone", "").strip() or "—"
-
-    buf += _esquerda(f"CLIENTE: {nome_cli}", bold=True)
-    buf += _esquerda(f"FONE:    {fone_cli}")
-    buf += _linha("-")
-
-    # ── 5. BLOCO DE ENDEREÇO DE ENTREGA EM 2X (GS ! \x11) ──
-    rua    = pedido.get("rua", "").strip()
-    num    = pedido.get("numero", "").strip()
-    comp   = pedido.get("complemento", "").strip()
-    bairro = pedido.get("bairro", "").strip()
-    ref    = pedido.get("referencia", "").strip()
-
-    endereco = rua
-    if num:
-        endereco += f", {num}"
-    if comp:
-        endereco += f" - {comp}"
-
-    linhas_entrega = []
-    if endereco.strip():
-        linhas_entrega.append(f"ENTREGA: {endereco.upper()}")
-    if bairro:
-        linhas_entrega.append(f"BAIRRO: {bairro.upper()} - {CIDADE.upper()}")
-    if ref:
-        linhas_entrega.append(f"REF: {ref.upper()}")
-
-    if linhas_entrega:
-        buf += _imprimir_2x(linhas_entrega)
-        buf += _linha("-")
-
-    # ── 6. Itens do Pedido (Tradicionais, Lanches, etc.) ──
-    if outros:
-        buf += CMD_ALIGN_LEFT + CMD_BOLD_ON
-        buf += _col3("QTD", "ITEM", "VALOR")
-        buf += CMD_BOLD_OFF
-        buf += _linha("-")
-
-        for item in outros:
-            nome_i = item.get("nome", "")
-            qtd    = item.get("quantidade", 1)
-            preco  = item.get("preco_unit", 0.0)
-            obs    = (item.get("observacao") or "").strip()
-            total_item = qtd * preco
-            val_formatado = f"{total_item:.2f}".replace(".", ",")
-
-            buf += _formatar_item_aumentado(
-                qtd_str=f"{qtd}x",
-                nome=nome_i,
-                val_str=val_formatado,
-                obs=obs
-            )
-        buf += _linha("-")
-
-    # ── 7. SEÇÃO BEBIDAS / GELADEIRA (COM VALORES) ──
-    if bebidas:
-        buf += _linha("=")
-        buf += _centro("*** BEBIDAS / GELADEIRA ***", bold=True)
-        buf += _linha("-")
-        buf += CMD_ALIGN_LEFT + CMD_BOLD_ON
-        buf += _col3("QTD", "ITEM", "VALOR")
-        buf += CMD_BOLD_OFF
-        buf += _linha("-")
-
-        for b in bebidas:
-            qtd = b.get("quantidade", 1)
-            nome_b = b.get("nome", "").upper()
-            preco_b = b.get("preco_unit", 0.0)
-            obs_b = (b.get("observacao") or "").strip()
-            total_b = qtd * preco_b
-            val_formatado = f"{total_b:.2f}".replace(".", ",")
-
-            buf += _formatar_item_aumentado(
-                qtd_str=f"{qtd}x",
-                nome=nome_b,
-                val_str=val_formatado,
-                obs=obs_b
-            )
-        buf += _linha("=")
-
-    # ── 8. Totais do Pedido (Mesmo tamanho aumentado dos itens de comida) ──
-    subtotal     = pedido.get("subtotal", 0)
-    taxa_entrega = pedido.get("taxa_entrega", 0)
-    total        = pedido.get("total", 0)
-
-    sub_str   = f"R$ {subtotal:.2f}".replace(".", ",")
-    taxa_str  = f"R$ {taxa_entrega:.2f}".replace(".", ",")
-    total_str = f"R$ {total:.2f}".replace(".", ",")
-
-    buf += _col2_item("Subtotal:", sub_str, bold=True)
-    buf += _col2_item("Taxa de Entrega:", taxa_str, bold=True)
-    buf += _linha("-")
-    buf += _col2_item("TOTAL:", total_str, bold=True)
-    buf += _linha("-")
-
-    # ── 9. FORMA DE PAGAMENTO EM 2X (GS ! \x11) ──
-    forma_pgto = str(pedido.get("forma_pgto", "")).strip()
-    valor_pago = pedido.get("valor_pago", 0)
-    troco      = pedido.get("troco", 0)
-    pix_status = str(pedido.get("pix_status", "")).strip()
-
-    linhas_pgto = []
-    forma_upper = forma_pgto.upper()
-
-    if not forma_upper:
-        linhas_pgto.append("FORMA DE PAGAMENTO NÃO DEFINIDA")
-    elif "PIX" in forma_upper:
-        # Se operador marcou 'Pago'
-        if "PAGO" in forma_upper and "NÃO" not in forma_upper and "NAO" not in forma_upper or pix_status.lower() == "pago":
-            linhas_pgto.append("PAGAMENTO: PIX (PAGO)")
-        # Se operador marcou 'Não Pago'
-        elif "NÃO PAGO" in forma_upper or "NAO PAGO" in forma_upper or pix_status.lower() in ["não pago", "nao pago"]:
-            linhas_pgto.append("PAGAMENTO: PIX")
-            linhas_pgto.append("(NAO PAGO)")
-        else:
-            # Em branco: imprimir caixas para marcação manual com caneta
-            linhas_pgto.append("PAGAMENTO: PIX")
-            linhas_pgto.append("[  ] PAGO  [  ] NAO PAGO")
-    elif "DINHEIRO" in forma_upper:
-        linhas_pgto.append("PAGAMENTO: DINHEIRO")
-        if valor_pago > 0:
-            linhas_pgto.append(f"LEVAR P/ R$ {valor_pago:.2f}")
-        if troco > 0:
-            linhas_pgto.append(f"TROCO: R$ {troco:.2f}")
+    # ── 3. Endereço ──
+    rua, num, comp, bairro, ref = (str(pedido.get(k) or "").strip().upper()
+                                   for k in ("rua", "numero", "complemento", "bairro", "referencia"))
+    retirada = not num and (re.search(r"\bRETIRA|\bBALC[ÃA]O\b", rua) or (not rua and not pedido.get("taxa_entrega")))
+    if retirada:
+        buf += _grande("RETIRADA NO BALCÃO", invertido=True)
     else:
-        linhas_pgto.append(f"PAGTO: {forma_upper}")
+        buf += _grande("ENTREGA", invertido=True)
+        endereco = rua + (f", {num}" if num else "")
+        if endereco:
+            buf += _grande(endereco, 2, 3)
+    if comp:
+        buf += _grande(comp, 2, 3)
+    if bairro:
+        buf += _grande(f"BAIRRO {bairro}")
+    if ref:
+        buf += _grande(f"REF: {ref}")
+    buf += _linha("-")
 
-    buf += _imprimir_2x(linhas_pgto)
+    # ── 4. Itens de comida ──
+    for item in outros:
+        qtd = item.get("quantidade", 1)
+        buf += _formatar_item_aumentado(
+            qtd_str=f"{qtd}x",
+            nome=item.get("nome", ""),
+            val_str=f"{qtd * item.get('preco_unit', 0.0):.2f}".replace(".", ","),
+            obs=(item.get("observacao") or "").strip()
+        )
 
-    # ── 10. Rodapé e Corte Guilhotina ──
+    # ── 5. Bebidas: faixa preta e letras no dobro do tamanho ──
+    if bebidas:
+        buf += _grande("BEBIDAS", invertido=True)
+        for item in bebidas:
+            qtd = item.get("quantidade", 1)
+            buf += _grande_2_lados(f"{qtd}x {item.get('nome', '').upper()}",
+                                   f"{qtd * item.get('preco_unit', 0.0):.2f}".replace(".", ","))
+            obs = (item.get("observacao") or "").strip()
+            if obs:
+                buf += _grande(f"Obs: {obs}")
+
+    # ── 6. Totais ──
+    buf += _linha("-")
+    buf += _grande_2_lados("Subtotal", _reais(pedido.get("subtotal")))
+    buf += _grande_2_lados("Taxa entrega", _reais(pedido.get("taxa_entrega")))
     buf += _linha("=")
-    buf += _centro("Obrigado pela preferência!")
+    total = _reais(pedido.get("total"))
+    buf += _grande_2_lados("TOTAL", total, 3 if len(total) + 6 <= COL // 3 else 2, 3)
     buf += _linha("=")
+
+    # ── 7. Pagamento ──
+    forma      = str(pedido.get("forma_pgto") or "").strip().upper()
+    pix_status = str(pedido.get("pix_status") or "").strip().upper()
+
+    if not forma:
+        buf += _grande("FORMA DE PAGAMENTO NÃO DEFINIDA", 2, 3)
+    else:
+        buf += _grande("PAGAMENTO")
+        if "PIX" in forma:
+            status = forma + " " + pix_status
+            if "NÃO PAGO" in status or "NAO PAGO" in status:
+                buf += _destaque("PIX - NÃO PAGO")
+            elif "PAGO" in status:
+                buf += _destaque("PIX (PAGO)")
+            else:  # Em branco: caixas para marcar à caneta
+                buf += _destaque("PIX")
+                buf += _grande("[  ] PAGO  [  ] NÃO PAGO", 2, 2)
+        else:
+            buf += _destaque(forma)
+            if "DINHEIRO" in forma:
+                if (pedido.get("valor_pago") or 0) > 0:
+                    buf += _grande(f"PAGA COM {_reais(pedido['valor_pago'])}", 2, 3)
+                if (pedido.get("troco") or 0) > 0:
+                    buf += _grande(f"TROCO {_reais(pedido['troco'])}", 2, 3)
+
+    # ── 8. Aviso de bebida ──
+    if bebidas:
+        buf += CMD_FEED_LINE
+        buf += _grande("ATENÇÃO", 3, 3, invertido=True)
+        buf += _grande("PEDIDO COM BEBIDA", 2, 3, invertido=True)
+
+    # ── 9. Rodapé e corte ──
+    buf += CMD_FEED_LINE + _centro("Obrigado pela preferência!")
     buf += CMD_FEED_LINE * 4
     buf += CMD_CUT
-
     return buf

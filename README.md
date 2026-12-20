@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![Versão](https://img.shields.io/badge/Vers%C3%A3o-1.2.0-00C853?style=for-the-badge&logo=git)
+![Versão](https://img.shields.io/badge/Vers%C3%A3o-1.2.1-00C853?style=for-the-badge&logo=git)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![CustomTkinter](https://img.shields.io/badge/Interface-CustomTkinter-1f538d?style=for-the-badge)
 ![Supabase](https://img.shields.io/badge/Cloud-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)
@@ -60,7 +60,7 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
   - **Cabo USB / Spooler Windows:** Comunicação RAW via `winspool.drv` sem depender de drivers gráficos externos.
 - **Acentuação Perfeita em Português:** Codificação via página de código **CP850** com tabela de normalização de caracteres para a Elgin i8, garantindo acentuação gráfica correta (`ç`, `ã`, `õ`, `é`, etc.) sem caracteres estranhos na bobina.
 - **Detecção Real de Impressora Offline:** Consulta o status do hardware antes de enviar a impressão. Se a impressora estiver desligada, sem cabo ou sem papel, emite alerta preventivo com opção de tentar novamente ou concluir sem travar a venda.
-- **Recibo de Saída Padronizado:** Cabeçalho com dados da loja e contatos atualizados, formatação clara dos itens e bebidas com preços alinhados e totais com destaque ampliado.
+- **Recibo fácil de ler:** endereço, total e pagamento em letras grandes, e aviso em faixa preta quando o pedido tem bebida. Todo cupom traz `DOCUMENTO NÃO FISCAL`.
 
 ### ☁️ 5. Sincronização em Nuvem (Supabase REST)
 - **Arquitetura Híbrida Offline-First:** Opera localmente no SQLite (`point_lanches.db`) e sincroniza com a nuvem em segundo plano sem congelar a tela.
@@ -96,6 +96,12 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 
 ---
 
+## 🆕 Novidades da v1.2.1
+- Recibo redesenhado: endereço, total e pagamento em letras grandes.
+- Faixa preta nas bebidas e aviso `ATENÇÃO, PEDIDO COM BEBIDA` no fim do cupom.
+- `DOCUMENTO NÃO FISCAL` em todos os cupons.
+- Reimpressão com a data e a hora da venda.
+
 ## 🆕 Novidades da v1.2.0
 - Visual renovado, com telas mais leves e botões que confirmam o clique.
 - Venda inteira pelo teclado, com quantidade por número.
@@ -113,7 +119,7 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 point_lanches/
 ├── main.py                  # Ponto de entrada, ciclo de vida e gerenciamento de telas
 ├── config.py                # Cores, layouts, regras de negócio e constantes de rede
-├── version.py               # Controle centralizado da versão (v1.2.0)
+├── version.py               # Controle centralizado da versão (v1.2.1)
 ├── point_lanches.db         # Banco de dados local SQLite (modo WAL de alto desempenho)
 │
 ├── database/                # Camada de Persistência Local

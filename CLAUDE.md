@@ -175,25 +175,16 @@ As rotinas de impressão ficam em `printer/escpos_printer.py` e `printer/ticket_
 - **Modo Expandido / Dobro do Tamanho (2X):** 24 colunas (`COL_2X = 24`). Comando `GS ! \x11` (`b'\x1d!\x11'`). Desativação com `GS ! \x00` (`b'\x1d!\x00\x1b!\x00'`).
 
 ### 6.3. Regras Específicas do Cupom do Point Lanches
-1. **Endereço de Entrega (DOBRO DO TAMANHO - 2X):**
-   - Rua, Número, Complemento, Bairro e Ponto de Referência devem ser impressos em **dupla largura e dupla altura (2X)**.
-   - Usar quebra de linha inteligente (`textwrap.wrap(width=24)`) para jamais cortar palavras ao meio.
-2. **Itens da Categoria "Bebidas" (DOBRO DO TAMANHO - 2X):**
-   - Se o item pertencer à categoria `"Bebidas"`, ele deve ser impresso em **2X** (24 colunas) para que os atendentes não esqueçam de pegá-lo na geladeira antes de despachar a tele-entrega.
-3. **Forma de Pagamento (DOBRO DO TAMANHO - 2X):**
-   - Bloco de pagamento impresso em fonte expandida 2X.
-4. **Regras de Status do PIX:**
-   - Se selecionado **Pago**: imprime `PAGAMENTO: PIX (PAGO)`.
-   - Se selecionado **Não Pago**: imprime `PAGAMENTO: PIX (NÃO PAGO)`.
-   - Se deixado **Em Branco**: imprime caixas para caneta:
-     ```text
-     PAGAMENTO: PIX
-     [  ] PAGO       [  ] NAO PAGO
-     ```
-5. **Sem Forma de Pagamento Selecionada:**
-   - A venda avança normalmente e o recibo imprime, em 2X, `FORMA DE PAGAMENTO NÃO DEFINIDA` (ver 9.14).
-6. **Itens Normais do Pedido e Observações (+30% / Altura Dupla):**
-   - Itens de comida usam **Altura Dupla** (`GS ! \x01`), mantendo 48 colunas na Elgin i8 para acomodar Quantidade, Nome e Preço na mesma linha com visual ampliado para a cozinha.
+O entregador enxerga mal: endereço, total e pagamento ficam sempre nas maiores letras. `GS ! n` amplia largura x altura; `GS B 1` imprime em faixa preta.
+1. **Faixa `ENTREGA` ou `RETIRADA NO BALCÃO`:** a segunda sai quando não há número e a rua diz "retirar"/"balcão", ou quando não há rua nem taxa.
+2. **Endereço:** rua, número e complemento em 2x3 (24 colunas); bairro e referência em 2x2. Quebra sem cortar palavras.
+3. **Cliente e telefone:** em 2x2, só quando informados.
+4. **Itens de comida:** altura dupla, 48 colunas, com observações.
+5. **Bebidas:** faixa preta `BEBIDAS`, itens em 2x2 e, no fim do cupom, a faixa `ATENÇÃO / PEDIDO COM BEBIDA`.
+6. **Totais:** subtotal e taxa em 2x2; `TOTAL` em 3x3 (2x3 a partir de R$ 10.000).
+7. **Pagamento:** em 3x3. PIX: `PIX (PAGO)`, `PIX - NÃO PAGO` ou, em branco, `PIX` com caixas `[  ] PAGO  [  ] NÃO PAGO` para caneta. Dinheiro mostra `PAGA COM` e `TROCO`. Sem forma: `FORMA DE PAGAMENTO NÃO DEFINIDA` (ver 9.14).
+8. **Aviso fixo:** `DOCUMENTO NÃO FISCAL` embaixo dos telefones, em todos os cupons, em tamanho normal.
+9. **Reimpressão:** sai com a data e a hora da venda, não as da reimpressão.
 
 ---
 
