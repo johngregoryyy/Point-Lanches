@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![Versão](https://img.shields.io/badge/Vers%C3%A3o-1.2.1-00C853?style=for-the-badge&logo=git)
+![Versão](https://img.shields.io/badge/Vers%C3%A3o-1.2.2-00C853?style=for-the-badge&logo=git)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![CustomTkinter](https://img.shields.io/badge/Interface-CustomTkinter-1f538d?style=for-the-badge)
 ![Supabase](https://img.shields.io/badge/Cloud-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)
@@ -96,6 +96,9 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 
 ---
 
+## 🆕 Novidades da v1.2.2
+- Combos também geram o aviso de bebida no cupom.
+
 ## 🆕 Novidades da v1.2.1
 - Recibo redesenhado: endereço, total e pagamento em letras grandes.
 - Faixa preta nas bebidas e aviso `ATENÇÃO, PEDIDO COM BEBIDA` no fim do cupom.
@@ -119,7 +122,7 @@ Com interface gráfica moderna em modo escuro nativo (*CustomTkinter*), o sistem
 point_lanches/
 ├── main.py                  # Ponto de entrada, ciclo de vida e gerenciamento de telas
 ├── config.py                # Cores, layouts, regras de negócio e constantes de rede
-├── version.py               # Controle centralizado da versão (v1.2.1)
+├── version.py               # Controle centralizado da versão (v1.2.2)
 ├── point_lanches.db         # Banco de dados local SQLite (modo WAL de alto desempenho)
 │
 ├── database/                # Camada de Persistência Local

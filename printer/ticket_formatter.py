@@ -168,6 +168,11 @@ def _is_bebida(item: dict) -> bool:
     return any(p in nome for p in palavras)
 
 
+def _is_combo(item: dict) -> bool:
+    """Combo é comida que já vem com bebida: fica com os lanches, mas também pede o aviso de bebida."""
+    return bool(re.search(r"\bcombos?\b", f"{item.get('categoria') or ''} {item.get('nome') or ''}", re.IGNORECASE))
+
+
 def pedido_do_banco_para_ticket(p: dict) -> dict:
     """Converte uma linha da tabela 'pedidos' (endereco_rua, endereco_num...) para as chaves de formatar_ticket."""
     return {
@@ -247,6 +252,8 @@ def formatar_ticket(pedido: dict, itens: list, numero: int) -> bytes:
             val_str=f"{qtd * item.get('preco_unit', 0.0):.2f}".replace(".", ","),
             obs=(item.get("observacao") or "").strip()
         )
+        if _is_combo(item):
+            buf += _grande("COMBO COM BEBIDA", invertido=True)
 
     # ── 5. Bebidas: faixa preta e letras no dobro do tamanho ──
     if bebidas:
@@ -294,7 +301,7 @@ def formatar_ticket(pedido: dict, itens: list, numero: int) -> bytes:
                     buf += _grande(f"TROCO {_reais(pedido['troco'])}", 2, 3)
 
     # ── 8. Aviso de bebida ──
-    if bebidas:
+    if bebidas or any(_is_combo(i) for i in outros):
         buf += CMD_FEED_LINE
         buf += _grande("ATENÇÃO", 3, 3, invertido=True)
         buf += _grande("PEDIDO COM BEBIDA", 2, 3, invertido=True)

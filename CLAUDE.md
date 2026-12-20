@@ -180,7 +180,7 @@ O entregador enxerga mal: endereço, total e pagamento ficam sempre nas maiores 
 2. **Endereço:** rua, número e complemento em 2x3 (24 colunas); bairro e referência em 2x2. Quebra sem cortar palavras.
 3. **Cliente e telefone:** em 2x2, só quando informados.
 4. **Itens de comida:** altura dupla, 48 colunas, com observações.
-5. **Bebidas:** faixa preta `BEBIDAS`, itens em 2x2 e, no fim do cupom, a faixa `ATENÇÃO / PEDIDO COM BEBIDA`.
+5. **Bebidas:** faixa preta `BEBIDAS`, itens em 2x2 e, no fim do cupom, a faixa `ATENÇÃO / PEDIDO COM BEBIDA`. Combos (palavra "combo" na categoria ou no nome) ficam com as comidas, com a faixa `COMBO COM BEBIDA` embaixo, e também geram o aviso final.
 6. **Totais:** subtotal e taxa em 2x2; `TOTAL` em 3x3 (2x3 a partir de R$ 10.000).
 7. **Pagamento:** em 3x3. PIX: `PIX (PAGO)`, `PIX - NÃO PAGO` ou, em branco, `PIX` com caixas `[  ] PAGO  [  ] NÃO PAGO` para caneta. Dinheiro mostra `PAGA COM` e `TROCO`. Sem forma: `FORMA DE PAGAMENTO NÃO DEFINIDA` (ver 9.14).
 8. **Aviso fixo:** `DOCUMENTO NÃO FISCAL` embaixo dos telefones, em todos os cupons, em tamanho normal.
